@@ -1,0 +1,11 @@
+# Google Cloud Platform SDKs
+google-cloud-storage>=2.16.0
+google-cloud-bigquery>=3.25.0
+
+# In-memory DataFrame & BigQuery PyArrow transport
+pandas>=2.2.0
+pyarrow>=15.0.0
+db-dtypes>=1.2.0
+
+# Timezone support (IST / Asia/Kolkata)
+pytz>=2024.1

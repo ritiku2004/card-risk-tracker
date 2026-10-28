@@ -25,8 +25,10 @@ SELECT
   merchant_type,
   city,
   onboarded_date,
-  'merchants.csv' AS source_file, 
-  CURRENT_TIMESTAMP() AS load_timestamp
+  'merchants.csv' AS source_file,
+  @batch_id AS batch_id,
+  -- Load timestamp recorded in Indian Standard Time (IST, UTC+5:30)
+  DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM card_bronze.merchants_raw;
 
 DROP TABLE IF EXISTS card_bronze.merchants_raw;

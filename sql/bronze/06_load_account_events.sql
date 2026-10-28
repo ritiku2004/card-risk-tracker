@@ -21,8 +21,10 @@ SELECT
   customer_id,
   event_time,
   event_type,
-  'account_events.csv' AS source_file, 
-  CURRENT_TIMESTAMP() AS load_timestamp
+  'account_events.csv' AS source_file,
+  @batch_id AS batch_id,
+  -- Load timestamp recorded in Indian Standard Time (IST, UTC+5:30)
+  DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM card_bronze.account_events_raw;
 
 DROP TABLE IF EXISTS card_bronze.account_events_raw;

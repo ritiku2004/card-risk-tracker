@@ -27,8 +27,10 @@ SELECT
   monthly_income,
   credit_limit,
   customer_since,
-  'customers.csv' AS source_file, 
-  CURRENT_TIMESTAMP() AS load_timestamp
+  'customers.csv' AS source_file,
+  @batch_id AS batch_id,
+  -- Load timestamp recorded in Indian Standard Time (IST, UTC+5:30)
+  DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM card_bronze.customers_raw;
 
 DROP TABLE IF EXISTS card_bronze.customers_raw;

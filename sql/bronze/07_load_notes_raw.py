@@ -1,0 +1,80 @@
+import argparse
+import os
+from datetime import datetime
+import pytz
+import pandas as pd
+from google.cloud import storage, bigquery
+
+
+def load_notes_raw(batch_id: str = None):
+    """
+    Ingests 26 raw note text files from GCS into BigQuery card_bronze.notes_raw.
+    Adheres to project metadata standards:
+      - file_name: Base name of each note file (e.g. note_01.txt)
+      - raw_text: Unparsed text payload
+      - source_file: 'notes/*.txt' provenance
+      - batch_id: Unified small Load/Batch ID (e.g. B_261028_1603)
+      - load_timestamp: Precise Indian Standard Time (Asia/Kolkata, UTC+5:30)
+    """
+    # 1. Resolve Indian Standard Time (IST)
+    ist_tz = pytz.timezone("Asia/Kolkata")
+    now_ist = datetime.now(ist_tz)
+
+    # 2. Resolve Batch ID from CLI argument, environment variable, or fallback
+    if not batch_id:
+        batch_id = os.environ.get("BATCH_ID", f"B_{now_ist.strftime('%y%m%d_%H%M')}")
+
+    storage_client = storage.Client()
+    bq_client = bigquery.Client()
+
+    bucket_name = os.environ.get("GCS_BUCKET", "prj-imp-act-fraud-fraud-data")
+    prefix = "raw_data/notes/"
+    bucket = storage_client.bucket(bucket_name)
+
+    records = []
+    print(f"Reading notes from gs://{bucket_name}/{prefix} ...")
+    for blob in bucket.list_blobs(prefix=prefix):
+        if blob.name.endswith(".txt"):
+            content = blob.download_as_text()
+            records.append({
+                "file_name": blob.name.split("/")[-1],
+                "raw_text": content,
+                "source_file": "notes/*.txt",
+                "batch_id": batch_id,
+                "load_timestamp": now_ist.strftime("%Y-%m-%d %H:%M:%S")
+            })
+
+    if not records:
+        print(f"Warning: No .txt files found in gs://{bucket_name}/{prefix}")
+        return
+
+    df = pd.DataFrame(records)
+    print(f"Extracted {len(df)} note files for Batch: {batch_id}")
+
+    # 3. Explicit BigQuery table configuration
+    job_config = bigquery.LoadJobConfig(
+        write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+        schema=[
+            bigquery.SchemaField("file_name", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("raw_text", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("source_file", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("batch_id", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("load_timestamp", "DATETIME", mode="REQUIRED"),
+        ],
+    )
+
+    table_id = os.environ.get("NOTES_RAW_TABLE", "card_bronze.notes_raw")
+    print(f"Loading DataFrame into BigQuery table: {table_id} ...")
+    
+    # 4. Asynchronous job execution with synchronous wait & error propagation
+    job = bq_client.load_table_from_dataframe(df, table_id, job_config=job_config)
+    job.result()  # Blocks until load completes; raises errors if failed
+
+    print(f"Successfully loaded {job.output_rows} rows into {table_id} at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Ingest raw text notes into card_bronze.notes_raw")
+    parser.add_argument("--batch_id", type=str, default=None, help="Batch/Load ID (e.g., B_261028_1603)")
+    args = parser.parse_args()
+    load_notes_raw(batch_id=args.batch_id)
