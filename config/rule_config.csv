@@ -1,0 +1,7 @@
+rule_id,parameter,value,description
+R1,min_day_spend,50000,Minimum single-day approved spend in INR to trigger spend spike evaluation
+R1,spend_multiple,3,Multiple of July-August baseline average daily spend required to trigger R1
+R2,max_gap_minutes,180,Maximum time window in minutes between in-store card transactions in different cities
+R3,min_disputes,2,Minimum number of disputes by the same customer within the rolling dispute window
+R3,window_days,30,Dispute rolling window size in days
+R4,excess_amount,100000,Threshold in INR above August total spend that triggers overpayment AML alert

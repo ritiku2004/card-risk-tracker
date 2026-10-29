@@ -2,10 +2,11 @@
 -- 03_silver_card_transactions.sql
 -- Ingest, cleanse, deduplicate transactions and quarantine rejects (BR-4)
 -- Lineage: Propagates @batch_id and IST load_timestamp
+-- Partitioning & Clustering: Partitioned by DATE(txn_timestamp), clustered by customer_id, merchant_id
 -- =====================================================================
 
 -- STEP 1: STORE REJECTED TRANSACTION ROWS (BR-4)
--- Rejection Precedence: MISSING_ID -> INVALID_AMOUNT -> UNKNOWN_CUSTOMER -> UNKNOWN_MERCHANT
+-- Rejection Precedence: MISSING_ID -> INVALID_AMOUNT -> INVALID_TIMESTAMP -> UNKNOWN_CUSTOMER -> UNKNOWN_MERCHANT
 INSERT INTO `card_silver.rejected_records` (
   source_table,
   record_key,
@@ -22,48 +23,70 @@ WITH bronze_deduped AS (
       ORDER BY load_timestamp DESC
     ) AS rn
   FROM `card_bronze.card_transactions`
+    WHERE batch_id = @batch_id
+),
+parsed_fields AS (
+  SELECT
+    t.*,
+    COALESCE(
+      SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%E*S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%E*S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d-%b-%Y %H:%M:%S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d-%b-%Y %H:%M', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(t.txn_timestamp))
+    ) AS parsed_txn_timestamp,
+    SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) AS parsed_amount
+  FROM bronze_deduped t
 )
 SELECT 
   'card_transactions' AS source_table,
   NULLIF(TRIM(t.txn_id), '') AS record_key,
   CASE 
     WHEN t.txn_id IS NULL OR TRIM(t.txn_id) = '' THEN 'MISSING_ID'
-    WHEN SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) IS NULL 
-         OR SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) <= 0 THEN 'INVALID_AMOUNT'
+    WHEN t.parsed_amount IS NULL OR t.parsed_amount <= 0 THEN 'INVALID_AMOUNT'
+    WHEN t.parsed_txn_timestamp IS NULL THEN 'INVALID_TIMESTAMP'
     WHEN c.customer_id IS NULL THEN 'UNKNOWN_CUSTOMER'
     WHEN m.merchant_id IS NULL THEN 'UNKNOWN_MERCHANT'
   END AS reason,
   TO_JSON_STRING(t) AS raw_record,
   @batch_id AS batch_id,
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
-FROM bronze_deduped t
+FROM parsed_fields t
 LEFT JOIN `card_silver.customers` c ON TRIM(t.customer_id) = c.customer_id
 LEFT JOIN `card_silver.merchants` m ON TRIM(t.merchant_id) = m.merchant_id
 WHERE t.rn = 1
   AND (
     t.txn_id IS NULL 
     OR TRIM(t.txn_id) = ''
-    OR SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) IS NULL 
-    OR SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) <= 0
+    OR t.parsed_amount IS NULL 
+    OR t.parsed_amount <= 0
+    OR t.parsed_txn_timestamp IS NULL
     OR c.customer_id IS NULL 
     OR m.merchant_id IS NULL
   );
 
 -- STEP 2: CREATE CLEAN SILVER TRANSACTIONS TABLE
 CREATE OR REPLACE TABLE `card_silver.card_transactions` (
-  txn_id STRING NOT NULL,
-  customer_id STRING NOT NULL,
-  txn_timestamp TIMESTAMP NOT NULL,
-  amount NUMERIC NOT NULL,
-  merchant_id STRING NOT NULL,
-  channel STRING NOT NULL,
-  txn_city STRING NOT NULL,
-  status STRING NOT NULL,
-  batch_id STRING NOT NULL,
-  load_timestamp DATETIME NOT NULL,
+  txn_id STRING NOT NULL OPTIONS(description = 'Unique transaction identifier from payment network'),
+  customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier, foreign key to customers'),
+  txn_timestamp DATETIME NOT NULL OPTIONS(description = 'Local transaction authorization datetime in Indian Standard Time (Asia/Kolkata)'),
+  amount NUMERIC NOT NULL OPTIONS(description = 'Transaction currency amount in INR (strictly positive)'),
+  merchant_id STRING NOT NULL OPTIONS(description = 'Merchant identifier where payment occurred, foreign key to merchants'),
+  channel STRING NOT NULL OPTIONS(description = 'Transaction channel normalized to ONLINE or IN_STORE'),
+  txn_city STRING NOT NULL OPTIONS(description = 'Standardized 3-letter city code where swipe occurred, foreign key to city_code'),
+  status STRING NOT NULL OPTIONS(description = 'Authorization outcome normalized to APPROVED or DECLINED'),
+  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
+  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
   PRIMARY KEY (txn_id) NOT ENFORCED,
   FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED,
-  FOREIGN KEY (merchant_id) REFERENCES `card_silver.merchants`(merchant_id) NOT ENFORCED
+  FOREIGN KEY (merchant_id) REFERENCES `card_silver.merchants`(merchant_id) NOT ENFORCED,
+  FOREIGN KEY (txn_city) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
+)
+PARTITION BY DATE(txn_timestamp)
+CLUSTER BY customer_id, merchant_id
+OPTIONS (
+  description = 'Clean, deduplicated, and validated credit card transaction logs with standardized city codes and local IST datetimes'
 );
 
 -- STEP 3: INSERT CLEAN, VALIDATED RECORDS INTO SILVER
@@ -87,24 +110,27 @@ WITH bronze_deduped AS (
       ORDER BY load_timestamp DESC
     ) AS rn
   FROM `card_bronze.card_transactions`
+    WHERE batch_id = @batch_id
+),
+parsed_fields AS (
+  SELECT
+    t.*,
+    COALESCE(
+      SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%E*S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%E*S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d-%b-%Y %H:%M:%S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d-%b-%Y %H:%M', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(t.txn_timestamp)),
+      SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(t.txn_timestamp))
+    ) AS parsed_txn_timestamp,
+    SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) AS parsed_amount
+  FROM bronze_deduped t
 )
 SELECT
   TRIM(t.txn_id) AS txn_id,
   TRIM(t.customer_id) AS customer_id,
-
-  -- Multi-format timestamp parsing with fallback
-  COALESCE(
-    SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S', TRIM(t.txn_timestamp)),
-    SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%E*S', TRIM(t.txn_timestamp)),
-    SAFE.PARSE_TIMESTAMP('%d-%b-%Y %H:%M:%S', TRIM(t.txn_timestamp)),
-    SAFE.PARSE_TIMESTAMP('%d-%b-%Y %H:%M', TRIM(t.txn_timestamp)),
-    SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(t.txn_timestamp)),
-    SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(t.txn_timestamp)),
-    TIMESTAMP(DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata"), "Asia/Kolkata")
-  ) AS txn_timestamp,
-
-  -- Numeric casting (strips currency symbols and commas)
-  SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) AS amount,
+  t.parsed_txn_timestamp AS txn_timestamp,
+  t.parsed_amount AS amount,
   TRIM(t.merchant_id) AS merchant_id,
 
   -- Channel normalization: ONLINE, IN_STORE, or UNKNOWN
@@ -114,8 +140,8 @@ SELECT
     ELSE 'UNKNOWN'
   END AS channel,
 
-  -- Resolve city via city_mapping -> city_code
-  COALESCE(cc.canonical_city, INITCAP(NULLIF(TRIM(t.txn_city), '')), 'Unknown') AS txn_city,
+  -- Resolve standardized city_code via city_mapping -> city_code
+  COALESCE(cm.city_code, NULLIF(UPPER(TRIM(t.txn_city)), ''), 'UNKNOWN') AS txn_city,
 
   -- Status: Allowed = APPROVED, DECLINED
   CASE 
@@ -126,7 +152,7 @@ SELECT
   @batch_id AS batch_id,
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 
-FROM bronze_deduped t
+FROM parsed_fields t
 JOIN `card_silver.customers` c ON TRIM(t.customer_id) = c.customer_id
 JOIN `card_silver.merchants` m ON TRIM(t.merchant_id) = m.merchant_id
 LEFT JOIN `card_silver.city_mapping` cm 
@@ -136,4 +162,7 @@ LEFT JOIN `card_silver.city_code` cc
 WHERE t.rn = 1
   AND t.txn_id IS NOT NULL 
   AND TRIM(t.txn_id) != ''
-  AND SAFE_CAST(REGEXP_REPLACE(t.amount, r'[^\d\.\-]', '') AS NUMERIC) > 0;
+  AND t.parsed_amount > 0
+  AND t.parsed_txn_timestamp IS NOT NULL
+  AND c.customer_id IS NOT NULL 
+  AND m.merchant_id IS NOT NULL;

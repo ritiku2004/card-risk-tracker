@@ -1,12 +1,15 @@
 -- =====================================================================
 -- 07_notes_parse.sql
--- Description: Parses unstructured notes from card_bronze.notes_raw into 
---              structured entity card_silver.notes.
+-- Description: Parse unstructured customer service notes from bronze.notes_raw (BR-3)
+-- Architecture:
+--   Source: card_bronze.notes_raw (file_name, raw_text)
+--   Destination: card_silver.notes (note_id, customer_id, merchant_id, note_date, note_type, note_text)
+--   Quarantine: Routes unparseable notes (missing both customer AND merchant, or missing valid date) to card_silver.rejected_records
 -- Lineage: Propagates @batch_id and IST load_timestamp
 -- =====================================================================
 
--- STEP 1: STORE REJECTED NOTE ROWS (BR-4)
--- Rejection Reason: MISSING_ID (if both Customer ID and Merchant ID cannot be parsed)
+-- STEP 1: STORE REJECTED NOTES IN REJECTED_RECORDS (BR-4)
+-- Precedence: MISSING_ID -> INVALID_DATE
 INSERT INTO `card_silver.rejected_records` (
   source_table,
   record_key,
@@ -16,50 +19,61 @@ INSERT INTO `card_silver.rejected_records` (
   load_timestamp
 )
 WITH parsed_candidates AS (
-  SELECT
-    REPLACE(file_name, '.txt', '') AS note_id,
-    TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Customer\s*ID\s*:\s*([A-Za-z0-9_-]+)')) AS customer_id,
-    TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Merchant\s*(?:ID)?\s*:\s*([A-Za-z0-9_-]+)')) AS merchant_id,
-    raw_text,
+  SELECT 
     file_name,
+    raw_text,
     load_timestamp,
-    ROW_NUMBER() OVER (
+    REGEXP_REPLACE(file_name, r'\.txt$', '') AS note_id,
+    NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Customer\s*ID\s*:\s*([A-Za-z0-9_-]+)')), '') AS customer_id,
+    NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Merchant\s*(?:ID)?\s*:\s*([A-Za-z0-9_-]+)')), '') AS merchant_id,
+    COALESCE(
+      SAFE.PARSE_DATE('%d-%b-%Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
+      SAFE.PARSE_DATE('%d/%m/%Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
+      SAFE.PARSE_DATE('%Y-%m-%d', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
+      SAFE.PARSE_DATE('%d %b %Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
+      SAFE.PARSE_DATE('%d %B %Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)')))
+    ) AS parsed_note_date,
+    ROW_NUMBER() OVER(
       PARTITION BY COALESCE(NULLIF(TRIM(file_name), ''), GENERATE_UUID()) 
       ORDER BY load_timestamp DESC
     ) AS rn
   FROM `card_bronze.notes_raw`
+    WHERE batch_id = @batch_id
 )
-SELECT
+SELECT 
   'notes_raw' AS source_table,
   note_id AS record_key,
-  'MISSING_ID' AS reason,
+  CASE 
+    WHEN customer_id IS NULL AND merchant_id IS NULL THEN 'MISSING_ID'
+    WHEN parsed_note_date IS NULL THEN 'INVALID_DATE'
+  END AS reason,
   TO_JSON_STRING(STRUCT(file_name, raw_text, load_timestamp)) AS raw_record,
   @batch_id AS batch_id,
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM parsed_candidates
 WHERE rn = 1
-  AND (customer_id IS NULL OR customer_id = '')
-  AND (merchant_id IS NULL OR merchant_id = '');
+  AND (
+    (customer_id IS NULL AND merchant_id IS NULL)
+    OR parsed_note_date IS NULL
+  );
 
 -- STEP 2: CREATE CLEAN SILVER NOTES TABLE
 CREATE OR REPLACE TABLE `card_silver.notes` (
-  note_id STRING NOT NULL,
-  customer_id STRING,
-  merchant_id STRING,
-  note_date DATE,
-  note_type STRING,
-  note_text STRING,
-  batch_id STRING NOT NULL,
-  load_timestamp DATETIME NOT NULL,
-  PRIMARY KEY (note_id) NOT ENFORCED,
-  FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED,
-  FOREIGN KEY (merchant_id) REFERENCES `card_silver.merchants`(merchant_id) NOT ENFORCED
+  note_id STRING NOT NULL OPTIONS(description = 'Extracted note identifier parsed from file basename (e.g. note_01)'),
+  customer_id STRING OPTIONS(description = 'Parsed cardholder customer identifier if referenced in note body'),
+  merchant_id STRING OPTIONS(description = 'Parsed merchant identifier if referenced in note body'),
+  note_date DATE NOT NULL OPTIONS(description = 'Date parsed from note header in Indian Standard Time (Asia/Kolkata)'),
+  note_type STRING OPTIONS(description = 'Categorical note type extracted from header (e.g. Complaint, Dispute Inquiry)'),
+  note_text STRING NOT NULL OPTIONS(description = 'Free-form customer support narrative captured following separator'),
+  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
+  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
+  PRIMARY KEY (note_id) NOT ENFORCED
 )
 OPTIONS (
-  description = 'Parsed structured notes extracted from card_bronze.notes_raw'
+  description = 'Structured silver representations of semi-structured customer service and dispute support notes'
 );
 
--- STEP 3: INSERT VALID PARSED NOTES INTO SILVER
+-- STEP 3: INSERT CLEAN, DEDUPLICATED PARSED NOTES INTO SILVER
 INSERT INTO `card_silver.notes` (
   note_id,
   customer_id,
@@ -71,42 +85,36 @@ INSERT INTO `card_silver.notes` (
   load_timestamp
 )
 WITH parsed_candidates AS (
-  SELECT
-    REPLACE(file_name, '.txt', '') AS note_id,
+  SELECT 
+    REGEXP_REPLACE(file_name, r'\.txt$', '') AS note_id,
     NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Customer\s*ID\s*:\s*([A-Za-z0-9_-]+)')), '') AS customer_id,
     NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Merchant\s*(?:ID)?\s*:\s*([A-Za-z0-9_-]+)')), '') AS merchant_id,
-    
-    -- Multi-format date parsing with fallback to current date
     COALESCE(
       SAFE.PARSE_DATE('%d-%b-%Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
       SAFE.PARSE_DATE('%d/%m/%Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
       SAFE.PARSE_DATE('%Y-%m-%d', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
       SAFE.PARSE_DATE('%d %b %Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
-      SAFE.PARSE_DATE('%d %B %Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)'))),
-      CURRENT_DATE("Asia/Kolkata")
-    ) AS note_date,
-
-    -- Note type with fallback
-    COALESCE(UPPER(NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Note\s*type\s*:\s*([^\n\r]+)')), '')), 'GENERAL_NOTE') AS note_type,
-
-    -- Note body text extracted after header separator '---'
-    COALESCE(NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'---\s*([\s\S]*)')), ''), 'No body text provided') AS note_text,
-
-    ROW_NUMBER() OVER (
+      SAFE.PARSE_DATE('%d %B %Y', TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Date\s*:\s*([^\n\r]+)')))
+    ) AS parsed_note_date,
+    NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?i)Note\s*type\s*:\s*([^\n\r]+)')), '') AS note_type,
+    COALESCE(NULLIF(TRIM(REGEXP_EXTRACT(raw_text, r'(?s)---\s*\n?(.*)')), ''), TRIM(raw_text)) AS note_text,
+    ROW_NUMBER() OVER(
       PARTITION BY COALESCE(NULLIF(TRIM(file_name), ''), GENERATE_UUID()) 
       ORDER BY load_timestamp DESC
     ) AS rn
   FROM `card_bronze.notes_raw`
+    WHERE batch_id = @batch_id
 )
-SELECT
+SELECT 
   note_id,
   customer_id,
   merchant_id,
-  note_date,
+  parsed_note_date AS note_date,
   note_type,
   note_text,
   @batch_id AS batch_id,
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM parsed_candidates
 WHERE rn = 1
-  AND (customer_id IS NOT NULL OR merchant_id IS NOT NULL);
+  AND (customer_id IS NOT NULL OR merchant_id IS NOT NULL)
+  AND parsed_note_date IS NOT NULL;

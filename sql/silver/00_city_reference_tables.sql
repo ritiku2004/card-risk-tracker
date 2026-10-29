@@ -17,10 +17,10 @@
 -- TABLE 1: CITY CODE MASTER TABLE
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TABLE `card_silver.city_code` (
-  city_code STRING NOT NULL,
-  canonical_city STRING NOT NULL,
-  state STRING,
-  region STRING,
+  city_code STRING NOT NULL OPTIONS(description = 'Standardized 3-letter city code (e.g. BOM, DEL, BLR)'),
+  canonical_city STRING NOT NULL OPTIONS(description = 'Canonical official city name (e.g. Mumbai, Delhi, Bengaluru)'),
+  state STRING OPTIONS(description = 'State or Union Territory name (e.g. Maharashtra, Karnataka)'),
+  region STRING OPTIONS(description = 'Geographical region in India (e.g. West, North, South, East)'),
   PRIMARY KEY (city_code) NOT ENFORCED
 )
 OPTIONS (
@@ -40,13 +40,13 @@ VALUES
 -- TABLE 2: CITY MAPPING ALIAS TABLE (References city_code)
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TABLE `card_silver.city_mapping` (
-  raw_city_alias STRING NOT NULL,
-  city_code STRING NOT NULL,
+  raw_city_alias STRING NOT NULL OPTIONS(description = 'Uppercase text variation, legacy spelling, or airport code alias (e.g. BOMBAY, BANGALORE)'),
+  city_code STRING NOT NULL OPTIONS(description = 'Foreign key pointing to standard 3-letter city_code in city_code master'),
   PRIMARY KEY (raw_city_alias) NOT ENFORCED,
   FOREIGN KEY (city_code) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
 )
 OPTIONS (
-  description = 'Maps raw text aliases, airport codes, and spelling variations to city_code'
+  description = 'Maps raw text aliases, airport codes, and spelling variations to canonical city_code'
 );
 
 INSERT INTO `card_silver.city_mapping` (raw_city_alias, city_code)

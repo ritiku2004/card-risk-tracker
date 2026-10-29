@@ -17,7 +17,34 @@ FROM FILES (
   skip_leading_rows = 1
 );
 
-CREATE OR REPLACE TABLE card_bronze.disputes AS
+CREATE TABLE IF NOT EXISTS `card_bronze.disputes` (
+  dispute_id STRING OPTIONS(description = 'Raw dispute ticket identifier from dispute logging system'),
+  customer_id STRING OPTIONS(description = 'Raw customer cardholder identifier lodging dispute'),
+  txn_id STRING OPTIONS(description = 'Raw transaction identifier under dispute'),
+  dispute_date STRING OPTIONS(description = 'Raw unparsed dispute filing date string'),
+  reason STRING OPTIONS(description = 'Raw dispute reason text classification'),
+  status STRING OPTIONS(description = 'Raw dispute investigation status string'),
+  source_file STRING OPTIONS(description = 'Name of source CSV file in Cloud Storage'),
+  batch_id STRING OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
+  load_timestamp DATETIME OPTIONS(description = 'Ingestion timestamp in Indian Standard Time (Asia/Kolkata)')
+)
+OPTIONS (
+  description = 'Raw dispute cases ingestion table storing untouched records from disputes.csv with load provenance'
+);
+
+DELETE FROM `card_bronze.disputes` WHERE batch_id = @batch_id;
+
+INSERT INTO `card_bronze.disputes` (
+  dispute_id,
+  customer_id,
+  txn_id,
+  dispute_date,
+  reason,
+  status,
+  source_file,
+  batch_id,
+  load_timestamp
+)
 SELECT 
   dispute_id,
   customer_id,
@@ -27,7 +54,6 @@ SELECT
   status,
   'disputes.csv' AS source_file,
   @batch_id AS batch_id,
-  -- Load timestamp recorded in Indian Standard Time (IST, UTC+5:30)
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM card_bronze.disputes_raw;
 
