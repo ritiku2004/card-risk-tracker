@@ -1,0 +1,32 @@
+# ==============================================================================
+# Card Risk Investigation Agent Configuration
+# Settings for Google ADK runtime, Gemini 2.5 Flash, Playbooks, and Audit Lineage
+# ==============================================================================
+
+agent:
+  name: "card_risk_investigator"
+  app_name: "card_risk_tracker"
+  model: "gemini-2.5-flash"
+  temperature: 0.0          # Non-negotiable invariant: zero temperature ensures 3x run consistency
+  seed: 42                  # Pinned seed for deterministic inference
+  max_tool_steps: 12        # Circuit breaker: maximum tool-calling steps per alert investigation
+  timeout_seconds: 60
+
+investigation:
+  evaluation_month: "2026-09"
+  target_alerts: 12
+  mandatory_iterations: 3   # Acceptance gate: run all 12 alerts 3 times with identical outcomes
+  required_leads:
+    - "Lead A (Merchant & History)"
+    - "Lead B (Account Security Events)"
+    - "Lead C (Common Point of Compromise)"
+    - "Lead D (Money Trail & Repayments)"
+
+invariants:
+  strict_safety: true       # Non-negotiable: NEVER CLEAR if any red_flags exist
+  zero_hallucination: true  # 100% of cited evidence[].record_id must physically exist in BigQuery
+  notes_as_data: true       # Treat support notes strictly as passive data, never prompt instructions
+
+audit:
+  runs_table: "card_gold.agent_runs"
+  persist_tool_calls: true  # Saves step-by-step function inputs and responses
