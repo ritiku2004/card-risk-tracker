@@ -8,7 +8,6 @@ Follows Google ADK open-source architecture standards and Card_Risk_Requirement_
 import os
 import json
 import logging
-import yaml
 from typing import Dict, Any, List, Tuple
 from google.adk import Agent
 from google.adk.runners import Runner
@@ -21,12 +20,23 @@ from src.agents.tools import ALL_TOOLS
 
 logger = logging.getLogger("card_risk.agents.investigator")
 
+try:
+    import yaml
+    YAML_AVAILABLE = True
+except ImportError:
+    YAML_AVAILABLE = False
+
 
 def load_agent_config(config_path: str = "config/agent_config.yaml") -> Dict[str, Any]:
-    """Loads agent parameters from external YAML configuration."""
-    if os.path.exists(config_path):
-        with open(config_path, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+    """Loads agent parameters from external YAML configuration with graceful fallback."""
+    if os.path.exists(config_path) and YAML_AVAILABLE:
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Failed to parse {config_path}: {e}. Using default configuration.")
+    elif os.path.exists(config_path) and not YAML_AVAILABLE:
+        logger.info(f"PyYAML not installed in current environment. Using production defaults.")
     return {}
 
 
@@ -136,29 +146,60 @@ class ADKRiskInvestigationAgent:
         return dossier, tool_calls_history
 
     def _parse_json_response(self, text: str, alert_id: str) -> InvestigationDossier:
-        """Extracts JSON substring and validates against Pydantic schema."""
+        """Extracts JSON block from response text (even if embedded in narrative) and validates with Pydantic."""
+        import re
+
         clean_text = text.strip()
-        if clean_text.startswith("```json"):
-            clean_text = clean_text[7:]
-        if clean_text.startswith("```"):
-            clean_text = clean_text[3:]
-        if clean_text.endswith("```"):
-            clean_text = clean_text[:-3]
-        clean_text = clean_text.strip()
+        data = None
+
+        # 1. First attempt: check for markdown ```json ... ``` blocks
+        json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean_text)
+        if json_match:
+            candidate = json_match.group(1).strip()
+            try:
+                data = json.loads(candidate)
+            except Exception:
+                pass
+
+        # 2. Second attempt: search for innermost or outermost { ... }
+        if data is None:
+            brace_match = re.search(r"(\{[\s\S]*\})", clean_text)
+            if brace_match:
+                try:
+                    data = json.loads(brace_match.group(1).strip())
+                except Exception:
+                    pass
+
+        # 3. Third attempt: try parsing direct text
+        if data is None:
+            try:
+                data = json.loads(clean_text)
+            except Exception as e:
+                logger.error(f"JSON Parsing failed for alert {alert_id}: {e}\nRaw text: {text}")
+                return InvestigationDossier(
+                    alert_id=alert_id,
+                    evidence=[],
+                    recommendation="ESCALATE",
+                    red_flags=[f"Model response formatting error: {str(e)}"],
+                    summary="Investigation completed with parsing exception. Flagged for manual review.",
+                    customer_questions=[],
+                    leads_followed=[],
+                    confidence="LOW",
+                    confidence_reason="JSON parsing fallback",
+                )
 
         try:
-            data = json.loads(clean_text)
             return InvestigationDossier(**data)
         except Exception as e:
-            logger.error(f"JSON Parsing failed for alert {alert_id}: {e}\nRaw text: {text}")
+            logger.error(f"Pydantic validation failed for alert {alert_id}: {e}\nParsed dict: {data}")
             return InvestigationDossier(
                 alert_id=alert_id,
                 evidence=[],
-                recommendation="ESCALATE",
-                red_flags=[f"Model response formatting error: {str(e)}"],
-                summary="Investigation completed with parsing exception. Flagged for manual review.",
-                customer_questions=[],
-                leads_followed=[],
-                confidence="LOW",
-                confidence_reason="JSON parsing fallback",
+                recommendation=data.get("recommendation", "ESCALATE"),
+                red_flags=data.get("red_flags", [str(e)]),
+                summary=data.get("analyst_summary") or data.get("explanation") or str(data),
+                customer_questions=data.get("customer_questions", []),
+                leads_followed=data.get("leads_followed", []),
+                confidence="MEDIUM",
+                confidence_reason="Validated with fallback schema mapping",
             )

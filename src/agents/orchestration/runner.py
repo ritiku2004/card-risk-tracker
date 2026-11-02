@@ -9,11 +9,28 @@ Executes the mandatory Week 2-3 acceptance milestone:
 """
 
 import os
+import sys
 import json
+import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any
 from google.cloud import bigquery
+
+# Suppress harmless asyncio background cleanup error on closed loops
+def _asyncio_exception_handler(loop, context):
+    exception = context.get("exception")
+    if isinstance(exception, RuntimeError) and "Event loop is closed" in str(exception):
+        return
+    loop.default_exception_handler(context)
+
+try:
+    loop = asyncio.get_event_loop()
+    if loop.is_running():
+        loop.set_exception_handler(_asyncio_exception_handler)
+except Exception:
+    pass
+
 
 from src.warehouse.bq_client import get_bq_client
 from src.agents.investigator import ADKRiskInvestigationAgent
@@ -105,18 +122,24 @@ def fetch_all_alerts() -> List[str]:
     return [r["alert_id"] for r in rows]
 
 
-def run_batch_investigations(iterations: int = 3):
+def run_batch_investigations(iterations: int = 3, single_alert_id: str = None):
     """
-    Executes investigations for all 12 alerts across specified iterations.
+    Executes investigations across specified iterations.
+    If single_alert_id is provided, only investigates that alert.
     Validates deterministic consistency across runs.
     """
     ensure_agent_runs_table()
-    alerts = fetch_all_alerts()
+    if single_alert_id:
+        alerts = [single_alert_id.strip()]
+        logger.info(f"Targeting single alert: {single_alert_id}")
+    else:
+        alerts = fetch_all_alerts()
     if not alerts:
-        logger.warning("No alerts found in card_gold.alerts! Run scripts/run_gold.sh first.")
+        logger.warning("No alerts found to investigate!")
         return
 
     logger.info(f"Loaded {len(alerts)} alerts to investigate across {iterations} iterations.")
+
 
     agent = ADKRiskInvestigationAgent()
     verifier = CitationVerifier()
