@@ -20,11 +20,17 @@ echo "=================================================================="
 # Ensure PYTHONPATH includes project root
 export PYTHONPATH="${PYTHONPATH:-.}"
 
-# Execute batch investigation runner (defaults to 1 iteration for demo/testing, or 3 for full acceptance milestone)
+# Ensure Vertex AI mode is active for Google Cloud Platform environments
+export GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI:-true}"
+export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-prj-imp-act-fraud}"
+export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
+
+# Execute batch investigation runner
 ITERATIONS="${1:-1}"
 echo "Running investigations with ${ITERATIONS} iteration(s)..."
 
-python3 -m src.agents.orchestration.runner "$@" || python -m src.agents.orchestration.runner "$@"
+python3 -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS})" || \
+python -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS})"
 
 echo "=================================================================="
 echo " AI Agent investigations complete. Results logged to card_gold.agent_runs"
