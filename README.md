@@ -1,6 +1,6 @@
 # Card Risk Tracker & AI Investigation Agent
 
-Production-grade Medallion data engineering pipeline and autonomous credit card risk investigation platform built on **Google Cloud BigQuery** and the official **Google Agent Development Kit (`google-adk`)** powered by **Gemini 2.5 Flash**.
+Production-grade Medallion data engineering pipeline and autonomous credit card risk investigation platform built on **Google Cloud BigQuery** and the official **Google Agent Development Kit (`google-adk`)** powered by **Gemini 2.5 Flash / Gemini 3.5 Flash**.
 
 ---
 
@@ -8,7 +8,7 @@ Production-grade Medallion data engineering pipeline and autonomous credit card 
 
 The platform operates across two foundational pillars:
 1. **Medallion Data Pipeline (Week 1):** Ingests raw data from Cloud Storage into `card_bronze`, cleans and quarantines invalid records in `card_silver`, and generates analytical marts and exactly **12 benchmark risk alerts** in `card_gold`.
-2. **AI Card Risk Investigation Agent (Weeks 2 & 3):** An autonomous cognitive agent built with **Google ADK (`google-adk`)** and Gemini 2.5 Flash that investigates each alert, queries 8 read-only BigQuery tools across 4 leads (A–D), reads unstructured support notes as data, and outputs an auditable case dossier.
+2. **AI Card Risk Investigation Agent (Weeks 2 & 3):** An autonomous cognitive agent built with **Google ADK (`google-adk`)** and Gemini that investigates each alert, queries 8 read-only BigQuery tools across 4 leads (A–D), reads unstructured support notes as data, and outputs an auditable case dossier.
 
 ```
 +---------------------+     +-----------------------+     +------------------------+
@@ -20,7 +20,7 @@ The platform operates across two foundational pillars:
                                         v                             v (12 Alerts)
                             +-----------------------+     +------------------------+
                             |     card_silver.      |     |  Google ADK AI Agent   |
-                            |   rejected_records    |     |  (Gemini 2.5 Flash)    |
+                            |   rejected_records    |     | (Gemini 2.5/3.5 Flash) |
                             +-----------------------+     +-----------+------------+
                                                                       |
                                                                       v
@@ -79,7 +79,7 @@ Built strictly according to [`Doc/Card_Risk_Requirement_Doc_2.pdf`](Doc/Card_Ris
 card-risk-tracker-main/
 │
 ├── config/
-│   ├── agent_config.yaml               # Google ADK runtime, model (Gemini 2.5 Flash), temperature: 0.0
+│   ├── agent_config.yaml               # Google ADK runtime, model (Gemini 2.5/3.5 Flash), temperature: 0.0
 │   ├── project_config.yaml             # BigQuery datasets, GCS bucket, IST timezone (+05:30)
 │   └── rule_config.csv                 # Decoupled risk thresholds for R1-R4
 │
@@ -92,7 +92,8 @@ card-risk-tracker-main/
 │   ├── run_all.sh                      # Runs end-to-end pipeline (Bronze -> Silver -> Gold)
 │   ├── run_bronze.sh                   # Ingestion from GCS to card_bronze
 │   ├── run_silver.sh                   # Normalization, deduplication, quarantine to card_silver
-│   └── run_gold.sh                     # Marts, DQ reconciliation, and 12 alerts in card_gold
+│   ├── run_gold.sh                     # Marts, DQ reconciliation, and 12 alerts in card_gold
+│   └── run_agent.sh                    # AI Agent runner script (single alert or all 12 alerts)
 │
 ├── sql/                                # BigQuery DDL, transformations, and marts
 │   ├── bronze/                         # Raw ingestion SQL and notes loader
@@ -108,8 +109,15 @@ card-risk-tracker-main/
 │       ├── tools/                      # The 8 read-only BigQuery MCP tools
 │       ├── prompts/                    # system.py & discrete playbooks.py (R1-R4)
 │       ├── schemas/                    # Pydantic models: dossier.py and evidence.py
-│       ├── orchestration/              # runner.py: 3x batch runner & card_gold.agent_runs sink
+│       ├── orchestration/              # runner.py: batch/single runner & card_gold.agent_runs sink
 │       └── validation/                 # citation_guard.py & scorecard.py
+│
+├── tests/                              # Complete pytest test suite (28 unit & integration tests)
+│   ├── test_schemas.py                 # Dossier & evidence schema and alias normalization tests
+│   ├── test_agent_tools.py             # Read-only query and parameterization tests
+│   ├── test_validation_guards.py       # Citation verifier and safety invariant tests
+│   ├── test_investigator_agent.py      # ADK agent initialization and JSON parsing tests
+│   └── test_playbooks_prompts.py       # Playbooks and system prompt invariants
 │
 ├── requirements.txt                    # Project dependencies (google-adk, google-genai, etc.)
 └── README.md
@@ -126,17 +134,19 @@ Clone repository and install dependencies:
 # 1. Create and activate virtual environment
 python -m venv venv
 
-# On Linux/macOS:
+# On Linux / Google Cloud Shell:
 source venv/bin/activate
-# On Windows:
+# On Windows PowerShell:
 .\venv\Scripts\Activate.ps1
 
 # 2. Install production dependencies
 pip install -r requirements.txt
 
-# 3. Ensure Google Cloud Authentication is set
+# 3. Authenticate with Google Cloud
 gcloud auth application-default login
 ```
+
+---
 
 ### 2. Run Data Engineering Pipeline (Week 1)
 
@@ -170,20 +180,46 @@ In the BigQuery console or via CLI, check that:
 
 ### 3. Run AI Investigation Agent (Weeks 2–3)
 
-#### Option A: Run Batch Investigations Across All 12 Alerts (with 3x Consistency Check)
-Executes all 12 alerts through the official Google ADK Runner, verifies citations against BigQuery, and appends audit logs to `card_gold.agent_runs`:
+#### Option A: Quick Test on a Single Alert
+To quickly test the agent on one alert without waiting for all 12:
 ```bash
-python -m src.agents.orchestration.runner
+bash scripts/run_agent.sh 1 ALT-202609-001
+```
+*(Runs 1 iteration specifically for `ALT-202609-001` and persists the output into `card_gold.agent_runs`)*
+
+Or run directly from Python:
+```python
+from src.agents.orchestration import run_batch_investigations
+
+# Investigate a single alert
+run_batch_investigations(iterations=1, single_alert_id="ALT-202609-001")
 ```
 
-#### Option B: Investigate a Specific Alert Interactively
+#### Option B: Run Batch Investigations Across All 12 Alerts
+To run all 12 alerts with 1 iteration:
+```bash
+bash scripts/run_agent.sh 1
+```
+
+#### Option C: 3x Deterministic Consistency Check (Acceptance Milestone)
+To run the full 3-iteration consistency check (36 runs total) and generate the consistency report:
+```bash
+bash scripts/run_agent.sh 3
+```
+
+---
+
+### 4. Interactive Python SDK Usage
+
+You can also interact directly with the agent object in Python:
+
 ```python
 from src.agents import ADKRiskInvestigationAgent
 
 # Initialize the official Google ADK Agent
 agent = ADKRiskInvestigationAgent()
 
-# Investigate a single alert (e.g. Spend Spike or Two Cities Velocity)
+# Investigate an alert
 dossier, tool_calls = agent.investigate(alert_id="ALT-202609-001")
 
 print("=== INVESTIGATION DOSSIER ===")
@@ -197,6 +233,27 @@ print("Evidence Records Cited:", len(dossier.evidence))
 
 for item in dossier.evidence:
     print(f" - [{item.source}] ID: {item.record_id} -> {item.fact}")
+```
+
+---
+
+### 5. Running the Test Suite
+
+The test suite covers schema validation, tool safety, citation guards, and model parsing:
+
+```bash
+# Run all unit and integration tests
+pytest tests/ -v
+```
+
+All 28 tests should pass:
+```text
+tests/test_agent_tools.py ................ [ 28%]
+tests/test_investigator_agent.py .....    [ 46%]
+tests/test_playbooks_prompts.py ...       [ 57%]
+tests/test_schemas.py .....               [ 75%]
+tests/test_validation_guards.py .......   [100%]
+====================== 28 passed in 11.50s ======================
 ```
 
 ---
