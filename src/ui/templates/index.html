@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Card Risk Tracker | Pipeline & AI Agent Workbench</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    @keyframes pulse-subtle {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+    .pulse-running {
+      animation: pulse-subtle 1.2s infinite ease-in-out;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans flex flex-col antialiased">
+
+  <!-- Top Navigation Header -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="bg-gradient-to-tr from-indigo-500 to-cyan-400 p-2.5 rounded-xl shadow-lg shadow-indigo-500/20">
+          <i class="fa-solid fa-shield-halved text-white text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+            Card Risk Tracker
+            <span class="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-full font-mono">v2.0 Delta</span>
+          </h1>
+          <p class="text-xs text-slate-400">Enterprise Medallion BigQuery Pipeline & Autonomous AI Risk Agent</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-4 text-xs font-mono">
+        <div class="flex items-center space-x-1.5 bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-slate-300 font-semibold">Timezone: Asia/Kolkata (IST)</span>
+        </div>
+        <div class="flex items-center space-x-1.5 bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700">
+          <i class="fa-solid fa-database text-cyan-400"></i>
+          <span class="text-slate-300">Target: BigQuery</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Running Execution Notification Banner (Hidden by default) -->
+  <div id="execution-banner" class="hidden bg-amber-500/10 border-b border-amber-500/30 text-amber-300 px-4 py-2.5 text-xs text-center font-medium sticky top-16 z-30 flex items-center justify-center gap-2">
+    <i class="fa-solid fa-circle-notch fa-spin text-amber-400"></i>
+    <span id="execution-banner-text">Execution in progress: Stage is running against BigQuery... All other UI controls are temporarily locked.</span>
+  </div>
+
+  <!-- Main Content Dashboard -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-6">
+
+    <!-- Metrics Ribbon -->
+    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4" id="stats-container">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Active Batch</p>
+        <p class="text-base font-bold font-mono text-cyan-400 mt-1 truncate" id="metric-batch">--</p>
+        <p class="text-[11px] text-slate-500 mt-1 truncate" id="metric-updated">Loading...</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Bronze Records</p>
+        <p class="text-2xl font-bold font-mono text-white mt-1" id="metric-bronze">0</p>
+        <p class="text-[11px] text-slate-500 mt-1">Untouched raw</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Silver Clean</p>
+        <p class="text-2xl font-bold font-mono text-emerald-400 mt-1" id="metric-silver">0</p>
+        <p class="text-[11px] text-slate-500 mt-1">Validated rows</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Quarantine</p>
+        <p class="text-2xl font-bold font-mono text-rose-400 mt-1" id="metric-quarantine">0</p>
+        <p class="text-[11px] text-slate-500 mt-1">BR-4 rejects</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Open Alerts</p>
+        <p class="text-2xl font-bold font-mono text-amber-400 mt-1" id="metric-alerts">0</p>
+        <p class="text-[11px] text-slate-500 mt-1" id="metric-total-alerts">0 total alerts</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-slate-700 transition">
+        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">AI Investigations</p>
+        <p class="text-2xl font-bold font-mono text-indigo-400 mt-1" id="metric-agent">0</p>
+        <p class="text-[11px] text-slate-500 mt-1">Completed dossiers</p>
+      </div>
+    </div>
+
+    <!-- Control Plane: Master & Granular Buttons -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+      
+      <!-- Parent End-to-End Trigger -->
+      <div class="flex flex-col md:flex-row items-center justify-between gap-4 p-5 rounded-xl bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-indigo-500/30">
+        <div>
+          <h2 class="text-base font-semibold text-white flex items-center gap-2">
+            <i class="fa-solid fa-play-circle text-indigo-400 text-lg"></i>
+            Master Pipeline Execution (Parent Action)
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Executes the full automated workflow sequentially: GCS Delta Ingestion &rarr; Silver Cleansing &rarr; Gold Marts &rarr; AI Agent Investigation.
+          </p>
+        </div>
+        <button 
+          id="btn-run-all"
+          onclick="requestConfirmation('run-all')" 
+          class="pipeline-action-btn w-full md:w-auto inline-flex items-center justify-center space-x-2.5 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-medium text-sm px-6 py-3 rounded-xl shadow-lg shadow-indigo-600/30 transition-all duration-150 ease-in-out cursor-pointer">
+          <i class="fa-solid fa-bolt" id="icon-run-all"></i>
+          <span id="text-run-all">Run Full End-to-End Pipeline</span>
+        </button>
+      </div>
+
+      <!-- Granular Stage Triggers -->
+      <div>
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Granular Stage Triggers (Step-by-Step Control)
+          </h3>
+          <span class="text-xs text-slate-500">Each step is idempotent and appends delta to existing data</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          
+          <!-- Stage 1: Bronze -->
+          <button 
+            id="btn-bronze"
+            onclick="requestConfirmation('bronze')"
+            class="pipeline-action-btn flex flex-col items-start p-4 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-500/50 transition-all group text-left cursor-pointer">
+            <div class="flex items-center justify-between w-full mb-2">
+              <span class="text-xs font-mono font-semibold text-cyan-400">Step 1</span>
+              <div class="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 group-hover:bg-cyan-500/20" id="badge-bronze">
+                <i class="fa-solid fa-cloud-arrow-down text-sm" id="icon-bronze"></i>
+              </div>
+            </div>
+            <span class="text-sm font-semibold text-white group-hover:text-cyan-300" id="text-bronze">GCS &rarr; Bronze</span>
+            <span class="text-xs text-slate-400 mt-1 line-clamp-2">Scans GCS, detects delta files via ETag/generation, appends raw records.</span>
+          </button>
+
+          <!-- Stage 2: Silver -->
+          <button 
+            id="btn-silver"
+            onclick="requestConfirmation('silver')"
+            class="pipeline-action-btn flex flex-col items-start p-4 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-500/50 transition-all group text-left cursor-pointer">
+            <div class="flex items-center justify-between w-full mb-2">
+              <span class="text-xs font-mono font-semibold text-emerald-400">Step 2</span>
+              <div class="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20" id="badge-silver">
+                <i class="fa-solid fa-filter text-sm" id="icon-silver"></i>
+              </div>
+            </div>
+            <span class="text-sm font-semibold text-white group-hover:text-emerald-300" id="text-silver">Run Silver Clean</span>
+            <span class="text-xs text-slate-400 mt-1 line-clamp-2">Normalizes cities, merges master data, quarantines rejects, checks BR-4.</span>
+          </button>
+
+          <!-- Stage 3: Gold -->
+          <button 
+            id="btn-gold"
+            onclick="requestConfirmation('gold')"
+            class="pipeline-action-btn flex flex-col items-start p-4 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-amber-500/50 transition-all group text-left cursor-pointer">
+            <div class="flex items-center justify-between w-full mb-2">
+              <span class="text-xs font-mono font-semibold text-amber-400">Step 3</span>
+              <div class="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 group-hover:bg-amber-500/20" id="badge-gold">
+                <i class="fa-solid fa-triangle-exclamation text-sm" id="icon-gold"></i>
+              </div>
+            </div>
+            <span class="text-sm font-semibold text-white group-hover:text-amber-300" id="text-gold">Build Gold Marts</span>
+            <span class="text-xs text-slate-400 mt-1 line-clamp-2">Refreshes marts, evaluates R1-R4 rules, appends new alerts non-destructively.</span>
+          </button>
+
+          <!-- Stage 4: Agent -->
+          <button 
+            id="btn-agent"
+            onclick="requestConfirmation('agent')"
+            class="pipeline-action-btn flex flex-col items-start p-4 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-indigo-500/50 transition-all group text-left cursor-pointer">
+            <div class="flex items-center justify-between w-full mb-2">
+              <span class="text-xs font-mono font-semibold text-indigo-400">Step 4</span>
+              <div class="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500/20" id="badge-agent">
+                <i class="fa-solid fa-robot text-sm" id="icon-agent"></i>
+              </div>
+            </div>
+            <span class="text-sm font-semibold text-white group-hover:text-indigo-300" id="text-agent">Run AI Investigator</span>
+            <span class="text-xs text-slate-400 mt-1 line-clamp-2">Queries pending alerts, executes ADK + Gemini 2.5 Flash, verifies citations.</span>
+          </button>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Execution Console & Progress -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center space-x-2.5">
+          <div class="w-3 h-3 rounded-full bg-emerald-400" id="console-status-dot"></div>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            Live Execution Output (Real-Time Pipeline Trace)
+          </h3>
+        </div>
+        <div class="flex items-center space-x-3">
+          <button onclick="clearConsole()" class="text-xs text-slate-400 hover:text-slate-200 transition">
+            <i class="fa-solid fa-trash mr-1"></i> Clear Log
+          </button>
+          <span class="text-xs font-mono text-slate-500" id="console-timestamp">System Ready</span>
+        </div>
+      </div>
+      <div 
+        id="console-output" 
+        class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-emerald-400 h-64 overflow-y-auto custom-scrollbar whitespace-pre-wrap leading-relaxed shadow-inner">
+[System Ready] Card Risk Tracker Workbench initialized.
+BigQuery datasets: card_bronze, card_silver, card_gold.
+Watermark state tracking active in Asia/Kolkata timezone (IST).
+Ready for pipeline execution.
+      </div>
+    </div>
+
+    <!-- Recent Alerts & Agent Dossiers Table -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-sm font-semibold text-white">Active Risk Alerts & AI Investigations Table</h3>
+          <p class="text-xs text-slate-400">All timestamps verified in Indian Standard Time (Asia/Kolkata, UTC+5:30)</p>
+        </div>
+        <button id="btn-refresh-alerts" onclick="fetchAlerts()" class="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer">
+          <i class="fa-solid fa-rotate-right" id="icon-refresh"></i> Refresh Table
+        </button>
+      </div>
+
+      <div class="overflow-x-auto custom-scrollbar">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-950 text-slate-400 uppercase font-mono tracking-wider border-b border-slate-800">
+            <tr>
+              <th class="py-3 px-4">Alert ID</th>
+              <th class="py-3 px-4">Customer</th>
+              <th class="py-3 px-4">Rule</th>
+              <th class="py-3 px-4">Alert Date (IST)</th>
+              <th class="py-3 px-4">Status</th>
+              <th class="py-3 px-4">Recommendation</th>
+              <th class="py-3 px-4">Confidence</th>
+              <th class="py-3 px-4">Investigated At (IST)</th>
+              <th class="py-3 px-4">Batch ID</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-table-body" class="divide-y divide-slate-800 font-mono text-slate-300">
+            <tr>
+              <td colspan="9" class="text-center py-6 text-slate-500">Loading alerts from card_gold.alerts...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Reusable Confirmation Modal -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="p-3 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20" id="modal-icon-container">
+          <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+        </div>
+        <div class="flex-1">
+          <h3 class="text-base font-semibold text-white" id="modal-title">Confirm Pipeline Execution</h3>
+          <p class="text-xs text-slate-400 mt-1" id="modal-description">Are you sure you want to trigger this stage?</p>
+        </div>
+      </div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono space-y-1 text-slate-400">
+        <div class="flex justify-between">
+          <span>Target GCP Project:</span>
+          <span class="text-slate-200 font-bold">prj-imp-act-fraud</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Active Timezone:</span>
+          <span class="text-emerald-400">Asia/Kolkata (IST)</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Mode:</span>
+          <span class="text-cyan-400">Incremental Delta Append</span>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-3 pt-2">
+        <button 
+          onclick="closeConfirmationModal()" 
+          class="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition cursor-pointer">
+          Cancel
+        </button>
+        <button 
+          id="modal-confirm-btn"
+          onclick="executeConfirmedAction()" 
+          class="px-5 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 shadow-md shadow-indigo-600/30 transition cursor-pointer flex items-center gap-1.5">
+          <i class="fa-solid fa-check"></i>
+          <span>Confirm & Execute</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer class="border-t border-slate-800 bg-slate-900/40 py-4 text-center text-xs text-slate-500">
+    Card Risk Tracker | Google Cloud Platform BigQuery & Google ADK Framework | Timezone: Asia/Kolkata (IST)
+  </footer>
+
+  <!-- Frontend Logic -->
+  <script>
+    let pendingStage = null;
+    let isExecuting = false;
+
+    const STAGE_CONFIG = {
+      "run-all": {
+        title: "Confirm Master Pipeline Run",
+        description: "This will execute all four stages sequentially: GCS delta ingestion into Bronze, Silver entity cleaning and BR-4 quarantine, Gold analytical marts refresh, and AI Risk Agent investigations on pending alerts.",
+        btnId: "btn-run-all",
+        iconId: "icon-run-all",
+        defaultIcon: "fa-solid fa-bolt",
+        textId: "text-run-all",
+        defaultText: "Run Full End-to-End Pipeline",
+        runningText: "Running Full Pipeline..."
+      },
+      "bronze": {
+        title: "Confirm Bronze Delta Ingestion",
+        description: "This will scan Cloud Storage gs://prj-imp-act-fraud-fraud-data/raw_data/, detect new or updated files via ETag/generation, and append raw records into card_bronze with a new unified batch ID.",
+        btnId: "btn-bronze",
+        iconId: "icon-bronze",
+        defaultIcon: "fa-solid fa-cloud-arrow-down",
+        textId: "text-bronze",
+        defaultText: "GCS \u2192 Bronze",
+        runningText: "Ingesting GCS Delta..."
+      },
+      "silver": {
+        title: "Confirm Silver Processing",
+        description: "This will clean, type-cast, and normalize transactions, merge master dimensions, route invalid records into card_silver.rejected_records, and verify the BR-4 strict conservation invariant (Discrepancy = 0).",
+        btnId: "btn-silver",
+        iconId: "icon-silver",
+        defaultIcon: "fa-solid fa-filter",
+        textId: "text-silver",
+        defaultText: "Run Silver Clean",
+        runningText: "Cleaning & Quarantining..."
+      },
+      "gold": {
+        title: "Confirm Gold Marts & Rules",
+        description: "This will rebuild analytical marts (customer_profile, monthly_card_summary, merchant_fraud_links) and evaluate fraud rules R1 through R4 to append newly generated risk alerts non-destructively.",
+        btnId: "btn-gold",
+        iconId: "icon-gold",
+        defaultIcon: "fa-solid fa-triangle-exclamation",
+        textId: "text-gold",
+        defaultText: "Build Gold Marts",
+        runningText: "Evaluating Rules..."
+      },
+      "agent": {
+        title: "Confirm AI Risk Investigator",
+        description: "This will query pending alerts from card_gold.alerts, launch the Google ADK AI Agent powered by Gemini 2.5 Flash, execute 8 read-only BigQuery investigation tools, verify evidence citations, and record dossiers to card_gold.agent_runs.",
+        btnId: "btn-agent",
+        iconId: "icon-agent",
+        defaultIcon: "fa-solid fa-robot",
+        textId: "text-agent",
+        defaultText: "Run AI Investigator",
+        runningText: "Investigating with Gemini..."
+      }
+    };
+
+    function log(message) {
+      const consoleEl = document.getElementById("console-output");
+      const timeStr = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
+      consoleEl.innerHTML += `\n[${timeStr} IST] ${message}`;
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+
+    function clearConsole() {
+      document.getElementById("console-output").innerHTML = "[Console cleared by user]";
+    }
+
+    function requestConfirmation(stage) {
+      if (isExecuting) return;
+      pendingStage = stage;
+      const cfg = STAGE_CONFIG[stage];
+      document.getElementById("modal-title").innerText = cfg.title;
+      document.getElementById("modal-description").innerText = cfg.description;
+      document.getElementById("confirm-modal").classList.remove("hidden");
+    }
+
+    function closeConfirmationModal() {
+      document.getElementById("confirm-modal").classList.add("hidden");
+      pendingStage = null;
+    }
+
+    function executeConfirmedAction() {
+      if (!pendingStage) return;
+      const stage = pendingStage;
+      closeConfirmationModal();
+      triggerPipeline(stage);
+    }
+
+    function setRunningState(running, stage = null) {
+      isExecuting = running;
+      const banner = document.getElementById("execution-banner");
+      const bannerText = document.getElementById("execution-banner-text");
+      const statusDot = document.getElementById("console-status-dot");
+      const timeStamp = document.getElementById("console-timestamp");
+
+      const allButtons = document.querySelectorAll(".pipeline-action-btn, #btn-refresh-alerts");
+
+      if (running) {
+        banner.classList.remove("hidden");
+        const stageName = stage ? STAGE_CONFIG[stage].title : "Pipeline";
+        bannerText.innerHTML = `<strong>${stageName}</strong> is actively running in BigQuery... All other UI buttons are locked to prevent collisions.`;
+        statusDot.className = "w-3 h-3 rounded-full bg-amber-400 pulse-running";
+        timeStamp.innerText = "Executing Stage...";
+
+        allButtons.forEach(btn => {
+          btn.disabled = true;
+          btn.classList.add("opacity-40", "cursor-not-allowed", "pointer-events-none");
+        });
+
+        if (stage && STAGE_CONFIG[stage]) {
+          const cfg = STAGE_CONFIG[stage];
+          const activeBtn = document.getElementById(cfg.btnId);
+          if (activeBtn) {
+            activeBtn.classList.remove("opacity-40");
+            activeBtn.classList.add("ring-2", "ring-amber-400");
+          }
+          const icon = document.getElementById(cfg.iconId);
+          if (icon) icon.className = "fa-solid fa-circle-notch fa-spin text-amber-300";
+          const text = document.getElementById(cfg.textId);
+          if (text) text.innerText = cfg.runningText;
+        }
+      } else {
+        banner.classList.add("hidden");
+        statusDot.className = "w-3 h-3 rounded-full bg-emerald-400";
+        timeStamp.innerText = "System Ready";
+
+        allButtons.forEach(btn => {
+          btn.disabled = false;
+          btn.classList.remove("opacity-40", "cursor-not-allowed", "pointer-events-none");
+        });
+
+        // Reset all buttons back to default icons and texts
+        Object.keys(STAGE_CONFIG).forEach(key => {
+          const cfg = STAGE_CONFIG[key];
+          const btn = document.getElementById(cfg.btnId);
+          if (btn) btn.classList.remove("ring-2", "ring-amber-400");
+          const icon = document.getElementById(cfg.iconId);
+          if (icon) icon.className = cfg.defaultIcon;
+          const text = document.getElementById(cfg.textId);
+          if (text) text.innerText = cfg.defaultText;
+        });
+      }
+    }
+
+    async function updateStats() {
+      try {
+        const res = await fetch("/api/status");
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById("metric-batch").innerText = data.last_batch_id || "None";
+          document.getElementById("metric-updated").innerText = data.last_updated_at || "N/A";
+          document.getElementById("metric-bronze").innerText = (data.bronze_count || 0).toLocaleString();
+          document.getElementById("metric-silver").innerText = (data.silver_count || 0).toLocaleString();
+          document.getElementById("metric-quarantine").innerText = (data.rejected_count || 0).toLocaleString();
+          document.getElementById("metric-alerts").innerText = (data.open_alerts || 0).toLocaleString();
+          document.getElementById("metric-total-alerts").innerText = `${data.total_alerts || 0} total alerts`;
+          document.getElementById("metric-agent").innerText = (data.agent_runs_count || 0).toLocaleString();
+        }
+      } catch (err) {
+        console.error("Failed to load status metrics:", err);
+      }
+    }
+
+    async function fetchAlerts() {
+      const refreshIcon = document.getElementById("icon-refresh");
+      if (refreshIcon) refreshIcon.classList.add("fa-spin");
+
+      try {
+        const tbody = document.getElementById("alerts-table-body");
+        const res = await fetch("/api/alerts");
+        if (res.ok) {
+          const alerts = await res.json();
+          if (alerts.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-500">No alerts found in card_gold.alerts.</td></tr>`;
+            return;
+          }
+          tbody.innerHTML = alerts.map(a => {
+            const recColor = a.recommendation === 'ESCALATE' ? 'text-rose-400 bg-rose-500/10 border-rose-500/30' :
+                             a.recommendation === 'CLEAR' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' :
+                             a.recommendation === 'VERIFY' ? 'text-amber-400 bg-amber-500/10 border-amber-500/30' :
+                             'text-slate-400 bg-slate-800 border-slate-700';
+            const statusColor = a.status === 'OPEN' ? 'text-amber-400 font-semibold' : 'text-emerald-400 font-semibold';
+            return `
+              <tr class="hover:bg-slate-800/40 transition">
+                <td class="py-3 px-4 font-bold text-white">${a.alert_id}</td>
+                <td class="py-3 px-4 font-mono">${a.customer_id}</td>
+                <td class="py-3 px-4 font-semibold text-cyan-400">${a.rule_id}</td>
+                <td class="py-3 px-4 text-slate-300">${a.alert_date}</td>
+                <td class="py-3 px-4"><span class="${statusColor}">${a.status}</span></td>
+                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded border text-[10px] font-bold ${recColor}">${a.recommendation || 'PENDING'}</span></td>
+                <td class="py-3 px-4 text-slate-300">${a.confidence || '--'}</td>
+                <td class="py-3 px-4 text-slate-400 text-[11px]">${a.run_time_ist || 'Not Run'}</td>
+                <td class="py-3 px-4 text-slate-500 text-[11px]">${a.batch_id}</td>
+              </tr>
+            `;
+          }).join("");
+        }
+      } catch (err) {
+        console.error("Failed to fetch alerts:", err);
+      } finally {
+        if (refreshIcon) refreshIcon.classList.remove("fa-spin");
+      }
+    }
+
+    async function triggerPipeline(stage) {
+      setRunningState(true, stage);
+      log(`Triggering: [${stage.toUpperCase()}] ... Initializing BigQuery job.`);
+
+      try {
+        const endpoint = stage === "run-all" ? "/api/pipeline/run-all" : `/api/pipeline/${stage}`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const result = await response.json();
+
+        if (response.ok) {
+          log(`\u2705 [${stage.toUpperCase()}] SUCCESS: ${result.message || JSON.stringify(result)}`);
+        } else {
+          log(`\u274c [${stage.toUpperCase()}] FAILED: ${result.detail || result.message || 'Execution error'}`);
+        }
+      } catch (e) {
+        log(`\u274c Network error executing [${stage}]: ${e.message}`);
+      } finally {
+        setRunningState(false);
+        await updateStats();
+        await fetchAlerts();
+      }
+    }
+
+    // Initialize on page load
+    window.addEventListener("DOMContentLoaded", () => {
+      updateStats();
+      fetchAlerts();
+      // Poll every 12 seconds for real-time telemetry
+      setInterval(updateStats, 12000);
+    });
+  </script>
+</body>
+</html>

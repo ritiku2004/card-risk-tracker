@@ -1,8 +1,7 @@
 import argparse
 import csv
 import os
-from datetime import datetime
-import pytz
+from datetime import datetime, timezone, timedelta
 from google.cloud import bigquery
 
 # Default parameters specified in BR-6
@@ -15,14 +14,15 @@ DEFAULT_RULE_CONFIG = [
     {"rule_id": "R4", "parameter": "excess_amount", "value": 100000, "description": "Threshold in INR above August total spend that triggers overpayment AML alert"},
 ]
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
 
 def sync_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = None):
     """
     Syncs external rule_config.csv directly into BigQuery card_gold.rule_config (BR-6).
     Uses standard CSV parsing and BigQuery parameterized DML INSERT to avoid pyarrow NUMERIC serialization bugs.
     """
-    ist_tz = pytz.timezone("Asia/Kolkata")
-    now_ist = datetime.now(ist_tz)
+    now_ist = datetime.now(IST)
 
     if not batch_id:
         batch_id = os.environ.get("BATCH_ID", f"B_{now_ist.strftime('%y%m%d_%H%M')}")
@@ -89,6 +89,10 @@ def sync_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = N
         bq_client.query(insert_sql, job_config=job_config).result()
 
     print(f"Successfully synced {len(rows)} rule configuration records from {csv_path} into {table_id} for Batch: {batch_id}")
+
+
+# Alias for backward compatibility
+load_rule_config = sync_rule_config
 
 
 if __name__ == "__main__":
