@@ -6,7 +6,7 @@
 agent:
   name: "card_risk_investigator"
   app_name: "card_risk_tracker"
-  model: "gemini-2.5-flash"
+  model: "gemini-3.5-flash"
   temperature: 0.0          # Non-negotiable invariant: zero temperature ensures 3x run consistency
   seed: 42                  # Pinned seed for deterministic inference
   max_tool_steps: 12        # Circuit breaker: maximum tool-calling steps per alert investigation

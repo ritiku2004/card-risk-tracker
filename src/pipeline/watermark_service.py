@@ -61,6 +61,31 @@ class WatermarkService:
           PRIMARY KEY (entity_name) NOT ENFORCED
         );
         """)
+
+        # Self-healing reconciliation: if cumulative_rows_bronze was inflated by same-batch accumulation, align to true physical table row count
+        try:
+            self.bq.execute_query("""
+            UPDATE `card_bronze.pipeline_watermark` pwm
+            SET cumulative_rows_bronze = (
+              CASE pwm.entity_name
+                WHEN 'card_transactions' THEN (SELECT COUNT(1) FROM `card_bronze.card_transactions`)
+                WHEN 'customers' THEN (SELECT COUNT(1) FROM `card_bronze.customers`)
+                WHEN 'merchants' THEN (SELECT COUNT(1) FROM `card_bronze.merchants`)
+                WHEN 'card_repayments' THEN (SELECT COUNT(1) FROM `card_bronze.card_repayments`)
+                WHEN 'disputes' THEN (SELECT COUNT(1) FROM `card_bronze.disputes`)
+                WHEN 'account_events' THEN (SELECT COUNT(1) FROM `card_bronze.account_events`)
+                WHEN 'notes' THEN (SELECT COUNT(1) FROM `card_bronze.notes_raw`)
+                ELSE pwm.cumulative_rows_bronze
+              END
+            )
+            WHERE pwm.entity_name IN (
+              'card_transactions', 'customers', 'merchants', 'card_repayments',
+              'disputes', 'account_events', 'notes'
+            );
+            """)
+        except Exception:
+            pass
+
         logger.info("Watermark and ingestion log control tables ensured in card_bronze.")
 
     def get_ingested_files_map(self) -> Dict[str, Dict[str, Any]]:
@@ -157,7 +182,16 @@ class WatermarkService:
             DATETIME(CURRENT_TIMESTAMP(), 'Asia/Kolkata') AS updated_at
         ) source
         ON target.entity_name = source.entity_name
-        WHEN MATCHED THEN
+        WHEN MATCHED AND target.last_batch_id = source.last_batch_id THEN
+          -- Same batch progressing through stages (Bronze -> Silver -> Gold):
+          -- Keep bronze count fixed, update silver, rejected and discrepancy metrics.
+          UPDATE SET 
+            cumulative_rows_silver = source.rows_silver,
+            cumulative_rows_rejected = source.rows_rejected,
+            last_discrepancy_count = source.last_discrepancy_count,
+            updated_at = source.updated_at
+        WHEN MATCHED AND target.last_batch_id != source.last_batch_id THEN
+          -- New delta batch arriving: accumulate records into running cumulative total
           UPDATE SET 
             last_batch_id = source.last_batch_id,
             cumulative_rows_bronze = target.cumulative_rows_bronze + source.rows_bronze,

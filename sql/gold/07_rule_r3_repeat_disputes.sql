@@ -22,11 +22,11 @@ disputes_in_window AS (
     STRING_AGG(DISTINCT d1.dispute_id, ', ' ORDER BY d1.dispute_id) AS triggering_ids,
     ROW_NUMBER() OVER(PARTITION BY d2.customer_id ORDER BY d2.dispute_date ASC, d2.dispute_id ASC) AS rn
   FROM card_silver.disputes d2
+  CROSS JOIN cfg c
   JOIN card_silver.disputes d1
     ON d2.customer_id = d1.customer_id
     AND d1.dispute_date <= d2.dispute_date
-    AND DATE_DIFF(d2.dispute_date, d1.dispute_date, DAY) <= (SELECT window_days FROM cfg)
-  CROSS JOIN cfg c
+    AND DATE_DIFF(d2.dispute_date, d1.dispute_date, DAY) <= c.window_days
   WHERE d2.dispute_date BETWEEN '2026-09-01' AND '2026-09-30'
   GROUP BY d2.customer_id, d2.dispute_date, d2.dispute_id, c.min_disputes
   HAVING COUNT(DISTINCT d1.dispute_id) >= c.min_disputes

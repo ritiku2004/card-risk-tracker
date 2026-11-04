@@ -12,7 +12,7 @@ from .lead_tools import (
 )
 from .notes_tools import get_notes
 
-# Complete list of tool functions exposed to Gemini 2.5 Flash
+# Complete list of tool functions exposed to Gemini 3.5 Flash
 ALL_TOOLS = [
     get_alert,
     get_customer,

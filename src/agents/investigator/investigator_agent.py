@@ -43,7 +43,7 @@ def load_agent_config(config_path: str = "config/agent_config.yaml") -> Dict[str
 class ADKRiskInvestigationAgent:
     """
     Official Google ADK Risk Investigation Agent.
-    Coordinates Gemini 2.5 Flash function-calling over BigQuery read-only tools
+    Coordinates Gemini 3.5 Flash function-calling over BigQuery read-only tools
     via the official `google.adk` framework runtime.
     """
 
