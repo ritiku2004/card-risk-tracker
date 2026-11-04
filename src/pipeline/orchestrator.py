@@ -67,6 +67,7 @@ class PipelineOrchestrator:
             iterations=iterations,
             single_alert_id=single_alert_id,
             only_pending=only_pending,
+            log_cb=log_cb,
         )
         if log_cb:
             log_cb(f"[STEP 4/4 RESULT] {result.get('message', 'Completed')}")

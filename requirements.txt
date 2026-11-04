@@ -12,6 +12,7 @@ google-auth>=2.59.0
 
 # Structured Output, Validation & Data Modeling
 pydantic>=2.13.0
+pandas>=2.2.0
 pyarrow>=26.0.0
 PyYAML>=6.0.0
 

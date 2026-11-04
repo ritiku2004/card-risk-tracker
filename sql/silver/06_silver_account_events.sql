@@ -4,6 +4,9 @@
 -- Lineage: Propagates @batch_id and IST load_timestamp
 -- =====================================================================
 
+-- Ensure batch idempotency for account events in quarantine log
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'account_events';
+
 -- STEP 1: STORE REJECTED ACCOUNT EVENT ROWS (BR-4)
 -- Rejection Precedence: MISSING_ID -> INVALID_TIMESTAMP -> UNKNOWN_CUSTOMER
 INSERT INTO `card_silver.rejected_records` (
@@ -59,7 +62,7 @@ WHERE e.rn = 1
   );
 
 -- STEP 2: CREATE CLEAN SILVER ACCOUNT EVENTS TABLE
-CREATE OR REPLACE TABLE `card_silver.account_events` (
+CREATE TABLE IF NOT EXISTS `card_silver.account_events` (
   event_id STRING NOT NULL OPTIONS(description = 'Unique account lifecycle event identifier'),
   customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier tied to event, foreign key to customers'),
   event_time DATETIME NOT NULL OPTIONS(description = 'Event occurrence datetime in Indian Standard Time (Asia/Kolkata)'),
@@ -72,6 +75,9 @@ CREATE OR REPLACE TABLE `card_silver.account_events` (
 OPTIONS (
   description = 'Clean, deduplicated account audit events capturing security and administrative card changes'
 );
+
+-- Ensure batch idempotency in silver account events
+DELETE FROM `card_silver.account_events` WHERE batch_id = @batch_id;
 
 -- STEP 3: INSERT CLEAN, VALIDATED RECORDS INTO SILVER
 INSERT INTO `card_silver.account_events` (

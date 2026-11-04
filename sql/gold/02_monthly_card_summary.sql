@@ -18,8 +18,6 @@ CREATE OR REPLACE TABLE `card_gold.monthly_card_summary` (
   load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when summary was aggregated'),
   PRIMARY KEY (customer_id, month) NOT ENFORCED
 )
-PARTITION BY summary_month
-CLUSTER BY customer_id
 OPTIONS (
   description = 'Monthly financial reconciliation mart evaluating spend vs repayment velocity and third-party AML repayment risks'
 );

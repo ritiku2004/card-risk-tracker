@@ -7,9 +7,8 @@
 -- Replaced scalar CROSS JOIN pattern with unified entity dimensional joins
 -- =====================================================================
 
-DROP TABLE IF EXISTS `card_gold.dq_report`;
-
-CREATE TABLE `card_gold.dq_report` (
+-- Create table if it doesn't already exist to preserve historical audit runs
+CREATE TABLE IF NOT EXISTS `card_gold.dq_report` (
   batch_id STRING NOT NULL OPTIONS(description = 'Unified Batch identifier (e.g. B_YYMMDD_HHMM)'),
   entity_name STRING NOT NULL OPTIONS(description = 'Source entity table analyzed for row conservation'),
   target_silver_table STRING NOT NULL OPTIONS(description = 'Fully qualified target silver table name'),
@@ -34,6 +33,14 @@ PARTITION BY DATE(load_timestamp)
 CLUSTER BY batch_id, entity_name
 OPTIONS (
   description = 'Data Quality and Pipeline Lineage report verifying 100% row conservation from Bronze to Silver to Gold'
+);
+
+-- Delete existing audit for this specific batch for idempotency
+DELETE FROM `card_gold.dq_report` 
+WHERE batch_id = COALESCE(
+  (SELECT batch_id FROM `card_bronze.card_transactions` WHERE batch_id = @batch_id LIMIT 1),
+  (SELECT batch_id FROM `card_bronze.card_transactions` ORDER BY load_timestamp DESC LIMIT 1),
+  @batch_id
 );
 
 INSERT INTO `card_gold.dq_report` (

@@ -66,3 +66,18 @@ ALL_PLAYBOOKS = f"""
 {PLAYBOOK_R3_REPEAT_DISPUTES}
 {PLAYBOOK_R4_OVERPAYING}
 """
+
+
+def get_playbook_for_rule(rule_id: str) -> str:
+    """Returns the dedicated investigation playbook for a given rule ID."""
+    rule_clean = rule_id.upper()
+    if "R1" in rule_clean:
+        return PLAYBOOK_R1_SPEND_SPIKE
+    elif "R2" in rule_clean:
+        return PLAYBOOK_R2_TWO_CITIES
+    elif "R3" in rule_clean:
+        return PLAYBOOK_R3_REPEAT_DISPUTES
+    elif "R4" in rule_clean:
+        return PLAYBOOK_R4_OVERPAYING
+    return ALL_PLAYBOOKS
+

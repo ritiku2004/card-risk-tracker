@@ -48,6 +48,7 @@ class AgentInvestigationService:
         iterations: int = 1,
         single_alert_id: Optional[str] = None,
         only_pending: bool = True,
+        log_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Executes investigations. If only_pending=True, restricts execution to alerts
@@ -64,6 +65,8 @@ class AgentInvestigationService:
             target_alerts = [r["alert_id"] for r in rows]
 
         if not target_alerts:
+            if log_cb:
+                log_cb("No uninvestigated alerts found in card_gold.alerts.")
             return {
                 "status": "SKIPPED",
                 "message": "No pending alerts found to investigate.",
@@ -72,10 +75,14 @@ class AgentInvestigationService:
             }
 
         logger.info(f"Triggering AI Agent investigation for {len(target_alerts)} alert(s)...")
+        if log_cb:
+            log_cb(f"Starting autonomous investigations for {len(target_alerts)} alert(s) using Gemini 2.5 Flash...")
 
         # Execute investigation loop
-        for alert_id in target_alerts:
-            run_batch_investigations(iterations=iterations, single_alert_id=alert_id)
+        for idx, alert_id in enumerate(target_alerts, 1):
+            if log_cb:
+                log_cb(f"[{idx}/{len(target_alerts)}] Investigating Alert: {alert_id} ...")
+            run_batch_investigations(iterations=iterations, single_alert_id=alert_id, log_cb=log_cb)
             # Update alert status in card_gold.alerts
             try:
                 update_sql = "UPDATE `card_gold.alerts` SET status = 'INVESTIGATED' WHERE alert_id = @alert_id"

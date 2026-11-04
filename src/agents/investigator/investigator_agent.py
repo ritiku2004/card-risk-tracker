@@ -54,14 +54,21 @@ class ADKRiskInvestigationAgent:
         self.name = agent_cfg.get("name", "card_risk_investigator")
         self.app_name = agent_cfg.get("app_name", "card_risk_tracker")
         self.model_name = agent_cfg.get("model", "gemini-2.5-flash")
+        self.temperature = float(agent_cfg.get("temperature", 0.0))
+        self.seed = int(agent_cfg.get("seed", 42))
         self.max_tool_steps = agent_cfg.get("max_tool_steps", 12)
 
-        # 1. Initialize the official Google ADK Agent
+        # 1. Initialize the official Google ADK Agent with deterministic sampling
+        gen_cfg = types.GenerateContentConfig(
+            temperature=self.temperature,
+            seed=self.seed,
+        )
         self.agent = Agent(
             name=self.name,
             model=self.model_name,
             instruction=SYSTEM_INSTRUCTION,
             tools=ALL_TOOLS,
+            generate_content_config=gen_cfg,
         )
 
         # 2. Initialize ADK Session Service and Runner
@@ -73,26 +80,39 @@ class ADKRiskInvestigationAgent:
             auto_create_session=True,
         )
 
-    def investigate(self, alert_id: str) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
+    def investigate(self, alert_id: str, log_cb: Any = None) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
         """
         Runs an end-to-end investigation for a single alert_id using the official Google ADK Runner.
         Captures every intermediate function call and function response Event for BigQuery audit logging.
 
         Args:
             alert_id: The alert identifier (e.g. 'ALT-202609-001').
+            log_cb: Optional callback to stream live progress logs to the Workbench UI.
 
         Returns:
             Tuple of (InvestigationDossier, list of tool_calls history).
         """
-        logger.info(f"Starting Google ADK Runner investigation for alert: {alert_id}")
+        msg_start = f"Starting AI Risk investigation for alert: {alert_id} (Model: {self.model_name})"
+        logger.info(msg_start)
+        if log_cb:
+            log_cb(f"  [AGENT] {msg_start}")
 
         tool_calls_history: List[Dict[str, Any]] = []
         final_text = ""
 
+        # Provide a laser-focused prompt including rule and schema guidance to minimize LLM inference latency
         prompt_text = (
-            f"Please investigate alert_id '{alert_id}'. "
-            f"Follow Step 1 (get_alert), customer and transaction basics, followed by relevant leads (A, B, C, D) and notes. "
-            f"Apply the corresponding rule playbook and produce the final JSON according to the schema."
+            f"You are investigating alert_id '{alert_id}'. "
+            f"Execution Steps:\n"
+            f"1. Call get_alert('{alert_id}') to discover customer_id, rule_id (R1/R2/R3/R4), breach date, and triggering IDs.\n"
+            f"2. Call get_customer(customer_id) and get_transactions(customer_id).\n"
+            f"3. Follow the specific mandatory lead for this rule:\n"
+            f"   - If R1 (Spend Spike): Lead B get_account_events, Lead A get_merchant, get_notes.\n"
+            f"   - If R2 (Two Cities): Lead C get_common_point, travel transactions, get_notes.\n"
+            f"   - If R3 (Repeat Disputes): Lead A get_merchant, Lead B get_account_events, past disputes, get_notes.\n"
+            f"   - If R4 (Overpayment): Lead D get_repayments (who paid, cash vs transfer), get_notes.\n"
+            f"4. Apply the rule playbook to determine recommendation: ESCALATE (any red flag), CLEAR (legitimate proof in records), or VERIFY.\n"
+            f"5. Output ONLY the final JSON object conforming to the InvestigationDossier schema with 100% cited evidence."
         )
 
         new_message = types.Content(
@@ -100,52 +120,88 @@ class ADKRiskInvestigationAgent:
             parts=[types.Part.from_text(text=prompt_text)]
         )
 
-        # Execute using official ADK Runner event stream
-        step = 0
-        events = self.runner.run(
-            user_id="risk_analyst",
-            session_id=f"session_{alert_id}",
-            new_message=new_message,
-        )
+        # Execute using official ADK Runner event stream with exponential backoff on transient errors
+        import time
 
-        for event in events:
-            # 1. Capture Function Calls (Tool invocations)
-            f_calls = event.get_function_calls()
-            if f_calls:
-                step += 1
-                for fc in f_calls:
-                    tool_calls_history.append({
-                        "step": step,
-                        "tool": fc.name,
-                        "input": dict(fc.args) if fc.args else {},
-                    })
+        max_investigation_retries = 3
+        events = None
+        for attempt in range(1, max_investigation_retries + 1):
+            try:
+                step = 0
+                events = self.runner.run(
+                    user_id="risk_analyst",
+                    session_id=f"session_{alert_id}",
+                    new_message=new_message,
+                )
+                for event in events:
+                    # 1. Capture Function Calls (Tool invocations)
+                    f_calls = event.get_function_calls()
+                    if f_calls:
+                        step += 1
+                        if step > self.max_tool_steps:
+                            cb_msg = f"Circuit breaker triggered: Exceeded max_tool_steps ({self.max_tool_steps}) on {alert_id}. Halting tool execution."
+                            logger.warning(cb_msg)
+                            if log_cb:
+                                log_cb(f"  [CIRCUIT_BREAKER] {cb_msg}")
+                            break
 
-            # 2. Capture Function Responses (Tool results returned to Gemini)
-            f_resps = event.get_function_responses()
-            if f_resps and tool_calls_history:
-                for idx, fr in enumerate(f_resps):
-                    target_idx = len(tool_calls_history) - len(f_resps) + idx
-                    if 0 <= target_idx < len(tool_calls_history):
-                        tool_calls_history[target_idx]["output"] = fr.response
+                        for fc in f_calls:
+                            tool_name = fc.name
+                            tool_args = dict(fc.args) if fc.args else {}
+                            tool_calls_history.append({
+                                "step": step,
+                                "tool": tool_name,
+                                "input": tool_args,
+                            })
+                            log_msg = f"  -> Step {step}: Called tool '{tool_name}' with args {tool_args}"
+                            logger.info(log_msg)
+                            if log_cb:
+                                log_cb(f"  [TOOL] {log_msg}")
 
-            # 3. Capture Final LLM Response Text
-            if event.is_final_response():
-                if event.message and event.message.parts:
-                    for part in event.message.parts:
-                        if hasattr(part, "text") and part.text:
-                            final_text += part.text
+                    # 2. Capture Function Responses (Tool results returned to Gemini)
+                    f_resps = event.get_function_responses()
+                    if f_resps and tool_calls_history:
+                        for idx, fr in enumerate(f_resps):
+                            target_idx = len(tool_calls_history) - len(f_resps) + idx
+                            if 0 <= target_idx < len(tool_calls_history):
+                                tool_calls_history[target_idx]["output"] = fr.response
+
+                    # 3. Capture Final LLM Response Text
+                    if event.is_final_response():
+                        if event.message and event.message.parts:
+                            for part in event.message.parts:
+                                if hasattr(part, "text") and part.text:
+                                    final_text += part.text
+
+                # If execution completed cleanly or captured final response, exit retry loop
+                break
+
+            except Exception as e:
+                logger.warning(f"Transient error running investigation on {alert_id} (attempt {attempt}/{max_investigation_retries}): {e}")
+                if attempt == max_investigation_retries:
+                    logger.error(f"Failed all {max_investigation_retries} attempts investigating alert {alert_id}: {e}")
+                    raise
+                time.sleep(2 ** attempt)
 
         # Parse and validate model final response into InvestigationDossier
         dossier = self._parse_json_response(final_text, alert_id)
 
         # Deterministic Safety Invariant: Never CLEAR if red flags exist!
         if dossier.red_flags and dossier.recommendation == "CLEAR":
-            logger.warning(f"Safety Invariant Violation on {alert_id}: red_flags present with CLEAR. Overriding to ESCALATE.")
+            warn_msg = f"Safety Invariant Override on {alert_id}: red_flags present with CLEAR. Overridden to ESCALATE."
+            logger.warning(warn_msg)
+            if log_cb:
+                log_cb(f"  [GUARD] {warn_msg}")
             dossier.recommendation = "ESCALATE"
+
+        res_msg = f"Investigation completed for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence}) | Cited {len(dossier.evidence)} fact(s)"
+        logger.info(res_msg)
+        if log_cb:
+            log_cb(f"  [VERDICT] {res_msg}")
 
         return dossier, tool_calls_history
 
-    def _parse_json_response(self, text: str, alert_id: str) -> InvestigationDossier:
+    def _parse_json_response(self, text: str, alert_id: str = "UNKNOWN_ALERT") -> InvestigationDossier:
         """Extracts JSON block from response text (even if embedded in narrative) and validates with Pydantic."""
         import re
 

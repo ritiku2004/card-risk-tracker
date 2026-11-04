@@ -249,11 +249,12 @@ Ready for pipeline execution.
               <th class="py-3 px-4">Confidence</th>
               <th class="py-3 px-4">Investigated At (IST)</th>
               <th class="py-3 px-4">Batch ID</th>
+              <th class="py-3 px-4 text-right">Action</th>
             </tr>
           </thead>
           <tbody id="alerts-table-body" class="divide-y divide-slate-800 font-mono text-slate-300">
             <tr>
-              <td colspan="9" class="text-center py-6 text-slate-500">Loading alerts from card_gold.alerts...</td>
+              <td colspan="10" class="text-center py-6 text-slate-500">Loading alerts from card_gold.alerts...</td>
             </tr>
           </tbody>
         </table>
@@ -304,6 +305,152 @@ Ready for pipeline execution.
           <span>Confirm & Execute</span>
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Week 3 Human-in-the-Loop Analyst Investigation & Review Modal -->
+  <div id="alert-detail-modal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] flex flex-col">
+      
+      <!-- Modal Header -->
+      <div class="flex items-start justify-between border-b border-slate-800 pb-4">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h3 class="text-lg font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-shield-virus text-indigo-400"></i>
+              Alert Dossier: <span id="modal-alert-id" class="font-mono text-cyan-400">ALT-XXXX</span>
+            </h3>
+            <span id="modal-alert-status-badge" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700">STATUS</span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1 flex items-center gap-3">
+            <span>Customer: <strong id="modal-cust-id" class="font-mono text-white">--</strong></span>
+            <span>Rule: <strong id="modal-rule-id" class="font-mono text-cyan-300">--</strong></span>
+            <span>Breach Date: <strong id="modal-alert-date" class="font-mono text-slate-200">--</strong></span>
+          </p>
+        </div>
+        <button onclick="closeAlertModal()" class="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+
+      <!-- Scrollable Body Content -->
+      <div class="overflow-y-auto flex-1 space-y-4 pr-1 custom-scrollbar">
+
+        <!-- AI Verdict Banner -->
+        <div id="modal-verdict-box" class="p-4 rounded-xl border bg-slate-950 border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-400 uppercase font-semibold">AI Recommendation:</span>
+              <span id="modal-rec-badge" class="px-2.5 py-1 rounded text-xs font-bold font-mono">--</span>
+              <span id="modal-conf-badge" class="text-xs text-slate-400 font-mono">Confidence: --</span>
+            </div>
+            <span id="modal-run-time" class="text-[11px] font-mono text-slate-500">Not Investigated</span>
+          </div>
+          <p id="modal-summary-text" class="text-xs text-slate-300 leading-relaxed italic bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/80">
+            No agent investigation run recorded yet for this alert.
+          </p>
+        </div>
+
+        <!-- Navigation Tabs -->
+        <div class="flex border-b border-slate-800 text-xs gap-4 font-semibold">
+          <button id="tab-btn-evidence" onclick="switchAlertTab('evidence')" class="pb-2 text-indigo-400 border-b-2 border-indigo-400 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-list-check"></i> Evidence Cited (<span id="evidence-count">0</span>)
+          </button>
+          <button id="tab-btn-tools" onclick="switchAlertTab('tools')" class="pb-2 text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-terminal"></i> Tool Execution Trace (<span id="tools-count">0</span>)
+          </button>
+          <button id="tab-btn-flags" onclick="switchAlertTab('flags')" class="pb-2 text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-flag"></i> Red Flags & Questions
+          </button>
+        </div>
+
+        <!-- Tab 1: Evidence Cited -->
+        <div id="tab-content-evidence" class="space-y-2">
+          <div class="overflow-x-auto rounded-lg border border-slate-800">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950 text-slate-400 font-mono text-[11px] uppercase">
+                <tr>
+                  <th class="py-2.5 px-3">Source Table</th>
+                  <th class="py-2.5 px-3">Record ID</th>
+                  <th class="py-2.5 px-3">Cited Factual Observation</th>
+                </tr>
+              </thead>
+              <tbody id="evidence-table-body" class="divide-y divide-slate-800 font-mono text-slate-300 text-[11px]">
+                <tr><td colspan="3" class="text-center py-4 text-slate-500">No evidence recorded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: Tool Execution Trace -->
+        <div id="tab-content-tools" class="hidden space-y-2">
+          <div id="tools-trace-list" class="space-y-2 font-mono text-xs">
+            <p class="text-slate-500 text-center py-4">No tool calls executed.</p>
+          </div>
+        </div>
+
+        <!-- Tab 3: Red Flags & Questions -->
+        <div id="tab-content-flags" class="hidden space-y-3 text-xs">
+          <div>
+            <h4 class="font-semibold text-rose-400 flex items-center gap-1.5 mb-1">
+              <i class="fa-solid fa-triangle-exclamation"></i> Identified Red Flags:
+            </h4>
+            <ul id="red-flags-list" class="list-disc list-inside space-y-1 text-slate-300 bg-slate-950 p-3 rounded-lg border border-slate-800">
+              <li class="text-slate-500">None</li>
+            </ul>
+          </div>
+          <div>
+            <h4 class="font-semibold text-cyan-400 flex items-center gap-1.5 mb-1">
+              <i class="fa-solid fa-circle-question"></i> Customer Verification Questions:
+            </h4>
+            <ul id="customer-questions-list" class="list-disc list-inside space-y-1 text-slate-300 bg-slate-950 p-3 rounded-lg border border-slate-800">
+              <li class="text-slate-500">None</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Analyst Review & Override Decision Form (Doc 2 Milestone Week 3) -->
+        <div class="border-t border-slate-800 pt-4 space-y-3 bg-slate-950/60 p-4 rounded-xl border">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+            <i class="fa-solid fa-user-check text-indigo-400"></i> Human-in-the-Loop Analyst Workbench Decision
+          </h4>
+          
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-400 mb-1">Action Choice</label>
+              <select id="analyst-action-select" onchange="handleActionChange()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                <option value="APPROVE">Approve AI Recommendation</option>
+                <option value="OVERRIDE">Override Recommendation</option>
+              </select>
+            </div>
+            <div id="override-verdict-container" class="hidden">
+              <label class="block text-[11px] font-semibold text-slate-400 mb-1">Override Final Verdict</label>
+              <select id="analyst-verdict-select" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                <option value="ESCALATE">ESCALATE (Confirm Red Flag / Action)</option>
+                <option value="CLEAR">CLEAR (Verify Legitimate Explanations)</option>
+                <option value="VERIFY">VERIFY (Contact Customer)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Analyst Justification Notes (Mandatory for Audit Trail)</label>
+            <textarea id="analyst-notes-input" rows="2" placeholder="Document reasons, corroborating evidence, and actions taken..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 custom-scrollbar"></textarea>
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-1">
+            <button onclick="closeAlertModal()" class="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white bg-slate-800 transition cursor-pointer">
+              Cancel
+            </button>
+            <button id="btn-submit-review" onclick="submitAnalystReview()" class="px-5 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 transition shadow-md shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-solid fa-stamp" id="icon-submit-review"></i>
+              <span id="text-submit-review">Submit Final Decision</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+
     </div>
   </div>
 
@@ -477,6 +624,9 @@ Ready for pipeline execution.
       }
     }
 
+    let activeAlertId = null;
+    let activeAlertData = null;
+
     async function fetchAlerts() {
       const refreshIcon = document.getElementById("icon-refresh");
       if (refreshIcon) refreshIcon.classList.add("fa-spin");
@@ -487,7 +637,7 @@ Ready for pipeline execution.
         if (res.ok) {
           const alerts = await res.json();
           if (alerts.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-6 text-slate-500">No alerts found in card_gold.alerts.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="10" class="text-center py-6 text-slate-500">No alerts found in card_gold.alerts.</td></tr>`;
             return;
           }
           tbody.innerHTML = alerts.map(a => {
@@ -495,7 +645,9 @@ Ready for pipeline execution.
                              a.recommendation === 'CLEAR' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' :
                              a.recommendation === 'VERIFY' ? 'text-amber-400 bg-amber-500/10 border-amber-500/30' :
                              'text-slate-400 bg-slate-800 border-slate-700';
-            const statusColor = a.status === 'OPEN' ? 'text-amber-400 font-semibold' : 'text-emerald-400 font-semibold';
+            const statusColor = (a.status || '').startsWith('REVIEWED') ? 'text-emerald-400 font-semibold' :
+                                a.status === 'INVESTIGATED' ? 'text-indigo-400 font-semibold' :
+                                a.status === 'OPEN' ? 'text-amber-400 font-semibold' : 'text-slate-400 font-semibold';
             return `
               <tr class="hover:bg-slate-800/40 transition">
                 <td class="py-3 px-4 font-bold text-white">${a.alert_id}</td>
@@ -507,6 +659,13 @@ Ready for pipeline execution.
                 <td class="py-3 px-4 text-slate-300">${a.confidence || '--'}</td>
                 <td class="py-3 px-4 text-slate-400 text-[11px]">${a.run_time_ist || 'Not Run'}</td>
                 <td class="py-3 px-4 text-slate-500 text-[11px]">${a.batch_id}</td>
+                <td class="py-3 px-4 text-right">
+                  <button 
+                    onclick="openAlertModal('${a.alert_id}')" 
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-indigo-600/30 hover:bg-indigo-600 text-indigo-300 hover:text-white font-sans text-[11px] font-semibold border border-indigo-500/30 transition cursor-pointer">
+                    <i class="fa-solid fa-magnifying-glass"></i> Review
+                  </button>
+                </td>
               </tr>
             `;
           }).join("");
@@ -515,6 +674,193 @@ Ready for pipeline execution.
         console.error("Failed to fetch alerts:", err);
       } finally {
         if (refreshIcon) refreshIcon.classList.remove("fa-spin");
+      }
+    }
+
+    async function openAlertModal(alertId) {
+      activeAlertId = alertId;
+      document.getElementById("modal-alert-id").innerText = alertId;
+      document.getElementById("alert-detail-modal").classList.remove("hidden");
+      document.getElementById("modal-summary-text").innerText = "Loading alert telemetry and agent run from BigQuery...";
+
+      try {
+        const res = await fetch(`/api/alerts/${encodeURIComponent(alertId)}`);
+        if (!res.ok) {
+          throw new Error(`Failed to load alert ${alertId}`);
+        }
+        const data = await res.json();
+        activeAlertData = data;
+
+        document.getElementById("modal-cust-id").innerText = data.customer_id || "--";
+        document.getElementById("modal-rule-id").innerText = data.rule_id || "--";
+        document.getElementById("modal-alert-date").innerText = data.alert_date || "--";
+        document.getElementById("modal-alert-status-badge").innerText = data.status || "OPEN";
+
+        const run = data.latest_run;
+        if (run) {
+          const recBadge = document.getElementById("modal-rec-badge");
+          recBadge.innerText = run.recommendation || "UNKNOWN";
+          recBadge.className = `px-2.5 py-1 rounded text-xs font-bold font-mono ${
+            run.recommendation === 'ESCALATE' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' :
+            run.recommendation === 'CLEAR' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
+            'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+          }`;
+
+          document.getElementById("modal-conf-badge").innerText = `Confidence: ${run.confidence || '--'}`;
+          document.getElementById("modal-run-time").innerText = run.run_time_ist || "Investigated";
+
+          const dossier = run.dossier || {};
+          document.getElementById("modal-summary-text").innerText = dossier.summary || "Investigation completed.";
+
+          // Populate Evidence Cited
+          const evidence = dossier.evidence || [];
+          document.getElementById("evidence-count").innerText = evidence.length;
+          const evTbody = document.getElementById("evidence-table-body");
+          if (evidence.length === 0) {
+            evTbody.innerHTML = `<tr><td colspan="3" class="text-center py-4 text-slate-500">No evidence items cited.</td></tr>`;
+          } else {
+            evTbody.innerHTML = evidence.map(e => `
+              <tr class="hover:bg-slate-900/80">
+                <td class="py-2.5 px-3 text-cyan-300 font-semibold">${e.source}</td>
+                <td class="py-2.5 px-3 text-white font-bold">${e.record_id}</td>
+                <td class="py-2.5 px-3 text-slate-300">${e.fact}</td>
+              </tr>
+            `).join("");
+          }
+
+          // Populate Tool Trace
+          const tools = run.tool_calls || [];
+          document.getElementById("tools-count").innerText = tools.length;
+          const toolsContainer = document.getElementById("tools-trace-list");
+          if (tools.length === 0) {
+            toolsContainer.innerHTML = `<p class="text-slate-500 text-center py-4">No tool calls logged for this run.</p>`;
+          } else {
+            toolsContainer.innerHTML = tools.map(t => `
+              <div class="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-1">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="text-cyan-400 font-bold">Step ${t.step || '-'}: <code class="text-indigo-300">${t.tool || 'tool'}</code></span>
+                </div>
+                <div class="text-[11px] text-slate-400">
+                  <span class="text-slate-500 font-semibold">Input:</span> ${JSON.stringify(t.input || {})}
+                </div>
+                <div class="text-[11px] text-slate-300 max-h-28 overflow-y-auto custom-scrollbar bg-slate-900/70 p-2 rounded border border-slate-800/60">
+                  <span class="text-slate-500 font-semibold">Output:</span> ${typeof t.output === 'object' ? JSON.stringify(t.output, null, 2) : (t.output || 'No output')}
+                </div>
+              </div>
+            `).join("");
+          }
+
+          // Populate Red Flags & Questions
+          const flags = dossier.red_flags || [];
+          const flagsList = document.getElementById("red-flags-list");
+          flagsList.innerHTML = flags.length === 0 
+            ? `<li class="text-slate-500">No red flags identified.</li>`
+            : flags.map(f => `<li class="text-rose-300">${f}</li>`).join("");
+
+          const questions = dossier.customer_questions || [];
+          const qList = document.getElementById("customer-questions-list");
+          qList.innerHTML = questions.length === 0
+            ? `<li class="text-slate-500">No questions drafted (non-VERIFY outcome).</li>`
+            : questions.map(q => `<li class="text-cyan-200">${q}</li>`).join("");
+
+        } else {
+          document.getElementById("modal-rec-badge").innerText = "PENDING";
+          document.getElementById("modal-rec-badge").className = "px-2.5 py-1 rounded text-xs font-bold font-mono bg-slate-800 text-slate-400 border border-slate-700";
+          document.getElementById("modal-conf-badge").innerText = "Confidence: --";
+          document.getElementById("modal-run-time").innerText = "Not Run";
+          document.getElementById("modal-summary-text").innerText = "Alert is OPEN and has not yet been investigated by the AI Risk Agent.";
+          document.getElementById("evidence-count").innerText = "0";
+          document.getElementById("tools-count").innerText = "0";
+          document.getElementById("evidence-table-body").innerHTML = `<tr><td colspan="3" class="text-center py-4 text-slate-500">Pending investigation.</td></tr>`;
+          document.getElementById("tools-trace-list").innerHTML = `<p class="text-slate-500 text-center py-4">Pending investigation.</p>`;
+          document.getElementById("red-flags-list").innerHTML = `<li class="text-slate-500">None</li>`;
+          document.getElementById("customer-questions-list").innerHTML = `<li class="text-slate-500">None</li>`;
+        }
+      } catch (err) {
+        document.getElementById("modal-summary-text").innerText = `Error: ${err.message}`;
+      }
+    }
+
+    function closeAlertModal() {
+      document.getElementById("alert-detail-modal").classList.add("hidden");
+      activeAlertId = null;
+      activeAlertData = null;
+    }
+
+    function switchAlertTab(tabId) {
+      const tabs = ["evidence", "tools", "flags"];
+      tabs.forEach(t => {
+        const btn = document.getElementById(`tab-btn-${t}`);
+        const content = document.getElementById(`tab-content-${t}`);
+        if (t === tabId) {
+          btn.className = "pb-2 text-indigo-400 border-b-2 border-indigo-400 transition flex items-center gap-1.5";
+          content.classList.remove("hidden");
+        } else {
+          btn.className = "pb-2 text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5";
+          content.classList.add("hidden");
+        }
+      });
+    }
+
+    function handleActionChange() {
+      const action = document.getElementById("analyst-action-select").value;
+      const overrideBox = document.getElementById("override-verdict-container");
+      if (action === "OVERRIDE") {
+        overrideBox.classList.remove("hidden");
+      } else {
+        overrideBox.classList.add("hidden");
+      }
+    }
+
+    async function submitAnalystReview() {
+      if (!activeAlertId) return;
+      const action = document.getElementById("analyst-action-select").value;
+      const notes = document.getElementById("analyst-notes-input").value.trim();
+
+      if (!notes) {
+        alert("Please provide analyst justification notes before submitting.");
+        return;
+      }
+
+      let finalVerdict = "ESCALATE";
+      if (action === "APPROVE") {
+        finalVerdict = activeAlertData && activeAlertData.latest_run ? activeAlertData.latest_run.recommendation : "ESCALATE";
+      } else {
+        finalVerdict = document.getElementById("analyst-verdict-select").value;
+      }
+
+      const btn = document.getElementById("btn-submit-review");
+      const icon = document.getElementById("icon-submit-review");
+      const text = document.getElementById("text-submit-review");
+      btn.disabled = true;
+      icon.className = "fa-solid fa-circle-notch fa-spin";
+      text.innerText = "Submitting Review...";
+
+      try {
+        const res = await fetch(`/api/alerts/${encodeURIComponent(activeAlertId)}/review`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: action,
+            final_verdict: finalVerdict,
+            notes: notes,
+            reviewer: "risk_analyst",
+          })
+        });
+        const result = await res.json();
+        if (res.ok) {
+          log(`\u2705 [ANALYST REVIEW] Successfully recorded ${action} for ${activeAlertId}: Verdict ${finalVerdict}`);
+          closeAlertModal();
+          await fetchAlerts();
+        } else {
+          alert(`Error saving review: ${result.detail || result.message}`);
+        }
+      } catch (e) {
+        alert(`Network error saving review: ${e.message}`);
+      } finally {
+        btn.disabled = false;
+        icon.className = "fa-solid fa-stamp";
+        text.innerText = "Submit Final Decision";
       }
     }
 

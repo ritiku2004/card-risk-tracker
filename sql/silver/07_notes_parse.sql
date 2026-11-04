@@ -8,6 +8,9 @@
 -- Lineage: Propagates @batch_id and IST load_timestamp
 -- =====================================================================
 
+-- Ensure batch idempotency for notes in quarantine log
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'notes_raw';
+
 -- STEP 1: STORE REJECTED NOTES IN REJECTED_RECORDS (BR-4)
 -- Precedence: MISSING_ID -> INVALID_DATE
 INSERT INTO `card_silver.rejected_records` (
@@ -58,7 +61,7 @@ WHERE rn = 1
   );
 
 -- STEP 2: CREATE CLEAN SILVER NOTES TABLE
-CREATE OR REPLACE TABLE `card_silver.notes` (
+CREATE TABLE IF NOT EXISTS `card_silver.notes` (
   note_id STRING NOT NULL OPTIONS(description = 'Extracted note identifier parsed from file basename (e.g. note_01)'),
   customer_id STRING OPTIONS(description = 'Parsed cardholder customer identifier if referenced in note body'),
   merchant_id STRING OPTIONS(description = 'Parsed merchant identifier if referenced in note body'),
@@ -72,6 +75,9 @@ CREATE OR REPLACE TABLE `card_silver.notes` (
 OPTIONS (
   description = 'Structured silver representations of semi-structured customer service and dispute support notes'
 );
+
+-- Ensure batch idempotency in silver notes
+DELETE FROM `card_silver.notes` WHERE batch_id = @batch_id;
 
 -- STEP 3: INSERT CLEAN, DEDUPLICATED PARSED NOTES INTO SILVER
 INSERT INTO `card_silver.notes` (

@@ -18,7 +18,7 @@ OPTIONS (
 );
 
 -- Ensure batch idempotency in quarantine log
-DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id;
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'customers';
 
 -- STEP 2: STORE ANY REJECTED CUSTOMER ROWS (BR-4)
 -- Rejection Precedence: MISSING_ID -> INVALID_AMOUNT -> INVALID_DATE
@@ -72,8 +72,8 @@ WHERE rn = 1
     OR parsed_customer_since IS NULL
   );
 
--- STEP 3: CREATE CLEAN SILVER TABLE
-CREATE OR REPLACE TABLE `card_silver.customers` (
+-- STEP 3: CREATE CLEAN SILVER TABLE (IF NOT EXISTS)
+CREATE TABLE IF NOT EXISTS `card_silver.customers` (
   customer_id STRING NOT NULL OPTIONS(description = 'Unique standardized customer cardholder identifier'),
   full_name STRING NOT NULL OPTIONS(description = 'Cleaned customer full name with whitespace trimmed'),
   home_city STRING NOT NULL OPTIONS(description = 'Standardized 3-letter city code of customer residence, foreign key to city_code'),
@@ -90,65 +90,61 @@ OPTIONS (
   description = 'Clean, validated, type-cast, deduplicated customer master dimensions'
 );
 
--- STEP 4: INSERT ONLY VALID, CLEANED ROWS
-INSERT INTO `card_silver.customers` (
-  customer_id,
-  full_name,
-  home_city,
-  occupation,
-  monthly_income,
-  credit_limit,
-  customer_since,
-  batch_id,
-  load_timestamp
-)
-WITH bronze_deduped AS (
-  SELECT 
-    *,
-    ROW_NUMBER() OVER(
-      PARTITION BY COALESCE(NULLIF(TRIM(customer_id), ''), GENERATE_UUID()) 
-      ORDER BY load_timestamp DESC
-    ) AS rn
-  FROM `card_bronze.customers`
+-- STEP 4: MERGE ONLY VALID, CLEANED ROWS (INCREMENTAL UPSERT)
+MERGE INTO `card_silver.customers` target
+USING (
+  WITH bronze_deduped AS (
+    SELECT 
+      *,
+      ROW_NUMBER() OVER(
+        PARTITION BY COALESCE(NULLIF(TRIM(customer_id), ''), GENERATE_UUID()) 
+        ORDER BY load_timestamp DESC
+      ) AS rn
+    FROM `card_bronze.customers`
     WHERE batch_id = @batch_id
-),
-parsed_dates AS (
+  ),
+  parsed_dates AS (
+    SELECT
+      t.*,
+      COALESCE(
+        SAFE.PARSE_DATE('%Y-%m-%d', TRIM(t.customer_since)),
+        SAFE.PARSE_DATE('%d/%m/%Y', TRIM(t.customer_since)),
+        SAFE.PARSE_DATE('%d-%b-%Y', TRIM(t.customer_since))
+      ) AS parsed_customer_since
+    FROM bronze_deduped t
+  )
   SELECT
-    t.*,
-    COALESCE(
-      SAFE.PARSE_DATE('%Y-%m-%d', TRIM(t.customer_since)),
-      SAFE.PARSE_DATE('%d/%m/%Y', TRIM(t.customer_since)),
-      SAFE.PARSE_DATE('%d-%b-%Y', TRIM(t.customer_since))
-    ) AS parsed_customer_since
-  FROM bronze_deduped t
-)
-SELECT
-  TRIM(t.customer_id) AS customer_id,
-  COALESCE(NULLIF(TRIM(t.full_name), ''), 'Unknown Customer') AS full_name,
-
-  -- Resolve standardized city_code via city_mapping -> city_code
-  COALESCE(cm.city_code, NULLIF(UPPER(TRIM(t.home_city)), ''), 'UNKNOWN') AS home_city,
-
-  -- Blank strings to NULL
-  NULLIF(TRIM(t.occupation), '') AS occupation,
-
-  -- Safe numeric casting
-  SAFE_CAST(REGEXP_REPLACE(TRIM(t.monthly_income), r'[^\d\.]', '') AS NUMERIC) AS monthly_income,
-  SAFE_CAST(REGEXP_REPLACE(TRIM(t.credit_limit), r'[^\d\.]', '') AS NUMERIC) AS credit_limit,
-
-  -- Validated parsed date
-  t.parsed_customer_since AS customer_since,
-
-  @batch_id AS batch_id,
-  DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
-
-FROM parsed_dates t
-LEFT JOIN `card_silver.city_mapping` cm 
-  ON UPPER(TRIM(t.home_city)) = cm.raw_city_alias
-LEFT JOIN `card_silver.city_code` cc 
-  ON cm.city_code = cc.city_code
-WHERE t.rn = 1
-  AND t.customer_id IS NOT NULL 
-  AND TRIM(t.customer_id) != ''
-  AND SAFE_CAST(REGEXP_REPLACE(TRIM(t.credit_limit), r'[^\d\.]', '') AS NUMERIC) > 0
-  AND t.parsed_customer_since IS NOT NULL;
+    TRIM(t.customer_id) AS customer_id,
+    COALESCE(NULLIF(TRIM(t.full_name), ''), 'Unknown Customer') AS full_name,
+    COALESCE(cm.city_code, NULLIF(UPPER(TRIM(t.home_city)), ''), 'UNKNOWN') AS home_city,
+    NULLIF(TRIM(t.occupation), '') AS occupation,
+    SAFE_CAST(REGEXP_REPLACE(TRIM(t.monthly_income), r'[^\d\.]', '') AS NUMERIC) AS monthly_income,
+    SAFE_CAST(REGEXP_REPLACE(TRIM(t.credit_limit), r'[^\d\.]', '') AS NUMERIC) AS credit_limit,
+    t.parsed_customer_since AS customer_since,
+    @batch_id AS batch_id,
+    DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
+  FROM parsed_dates t
+  LEFT JOIN `card_silver.city_mapping` cm 
+    ON UPPER(TRIM(t.home_city)) = cm.raw_city_alias
+  LEFT JOIN `card_silver.city_code` cc 
+    ON cm.city_code = cc.city_code
+  WHERE t.rn = 1
+    AND t.customer_id IS NOT NULL 
+    AND TRIM(t.customer_id) != ''
+    AND SAFE_CAST(REGEXP_REPLACE(TRIM(t.credit_limit), r'[^\d\.]', '') AS NUMERIC) > 0
+    AND t.parsed_customer_since IS NOT NULL
+) source
+ON target.customer_id = source.customer_id
+WHEN MATCHED THEN
+  UPDATE SET
+    full_name = source.full_name,
+    home_city = source.home_city,
+    occupation = source.occupation,
+    monthly_income = source.monthly_income,
+    credit_limit = source.credit_limit,
+    customer_since = source.customer_since,
+    batch_id = source.batch_id,
+    load_timestamp = source.load_timestamp
+WHEN NOT MATCHED THEN
+  INSERT (customer_id, full_name, home_city, occupation, monthly_income, credit_limit, customer_since, batch_id, load_timestamp)
+  VALUES (source.customer_id, source.full_name, source.home_city, source.occupation, source.monthly_income, source.credit_limit, source.customer_since, source.batch_id, source.load_timestamp);

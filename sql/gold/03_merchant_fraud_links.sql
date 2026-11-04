@@ -1,6 +1,7 @@
 -- =====================================================================
 -- 03_merchant_fraud_links.sql
 -- Build merchant fraud links summary (BR-5)
+-- Optimized pre-aggregated joins to eliminate Cartesian explosion
 -- Lineage: Propagates @batch_id and IST load_timestamp
 -- Resolves standardized city_code directly from card_silver.merchants
 -- =====================================================================
@@ -61,18 +62,31 @@ defrauded_links AS (
     ON v.customer_id = f.customer_id
     AND f.dispute_date > v.visit_date
     AND DATE_DIFF(f.dispute_date, v.visit_date, DAY) <= 30
+),
+agg_cards_used AS (
+  SELECT 
+    merchant_id,
+    COUNT(DISTINCT customer_id) AS cards_used
+  FROM non_disputed_visits
+  GROUP BY merchant_id
+),
+agg_defrauded AS (
+  SELECT 
+    merchant_id,
+    COUNT(DISTINCT customer_id) AS cards_later_defrauded
+  FROM defrauded_links
+  GROUP BY merchant_id
 )
 SELECT 
   m.merchant_id,
   m.merchant_name,
   m.category,
   m.city,
-  COUNT(DISTINCT v.customer_id) AS cards_used,
-  COUNT(DISTINCT dl.customer_id) AS cards_later_defrauded,
+  COALESCE(u.cards_used, 0) AS cards_used,
+  COALESCE(d.cards_later_defrauded, 0) AS cards_later_defrauded,
   @batch_id AS batch_id,
   DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
 FROM `card_silver.merchants` m
-LEFT JOIN non_disputed_visits v ON m.merchant_id = v.merchant_id
-LEFT JOIN defrauded_links dl ON m.merchant_id = dl.merchant_id
-GROUP BY m.merchant_id, m.merchant_name, m.category, m.city
+LEFT JOIN agg_cards_used u ON m.merchant_id = u.merchant_id
+LEFT JOIN agg_defrauded d ON m.merchant_id = d.merchant_id
 ORDER BY cards_later_defrauded DESC, cards_used DESC;

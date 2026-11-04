@@ -1,14 +1,14 @@
 import argparse
 import os
-from datetime import datetime
-import pytz
-import pandas as pd
+from datetime import datetime, timezone, timedelta
 from google.cloud import storage, bigquery
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def load_notes_raw(batch_id: str = None):
     """
-    Ingests 26 raw note text files from GCS into BigQuery card_bronze.notes_raw.
+    Ingests raw note text files from GCS into BigQuery card_bronze.notes_raw.
     Adheres to project metadata standards:
       - file_name: Base name of each note file (e.g. note_01.txt)
       - raw_text: Unparsed text payload
@@ -17,8 +17,7 @@ def load_notes_raw(batch_id: str = None):
       - load_timestamp: Precise Indian Standard Time (Asia/Kolkata, UTC+5:30)
     """
     # 1. Resolve Indian Standard Time (IST)
-    ist_tz = pytz.timezone("Asia/Kolkata")
-    now_ist = datetime.now(ist_tz)
+    now_ist = datetime.now(IST)
 
     # 2. Resolve Batch ID from CLI argument, environment variable, or fallback
     if not batch_id:
@@ -51,15 +50,17 @@ def load_notes_raw(batch_id: str = None):
         print(f"Warning: No .txt files found in gs://{bucket_name}/{prefix}")
         return
 
-    df = pd.DataFrame(records)
-    print(f"Extracted {len(df)} note files for Batch: {batch_id}")
+    print(f"Extracted {len(records)} note files for Batch: {batch_id}")
 
     table_id = os.environ.get("NOTES_RAW_TABLE", "card_bronze.notes_raw")
 
     # Ensure idempotency: delete previous records for this batch_id if re-running
     try:
-        delete_query = f"DELETE FROM `{table_id}` WHERE batch_id = '{batch_id}'"
-        bq_client.query(delete_query).result()
+        delete_query = f"DELETE FROM `{table_id}` WHERE batch_id = @batch_id"
+        del_job_config = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id)]
+        )
+        bq_client.query(delete_query, job_config=del_job_config).result()
     except Exception:
         # Table might not exist yet on initial run
         pass
@@ -76,18 +77,21 @@ def load_notes_raw(batch_id: str = None):
         ],
     )
 
-    print(f"Loading DataFrame into BigQuery table: {table_id} ...")
+    print(f"Loading records into BigQuery table: {table_id} ...")
     
     # 4. Asynchronous job execution with synchronous wait & error propagation
-    job = bq_client.load_table_from_dataframe(df, table_id, job_config=job_config)
+    job = bq_client.load_table_from_json(records, table_id, job_config=job_config)
     job.result()  # Blocks until load completes; raises errors if failed
 
     # Set table description
-    table = bq_client.get_table(table_id)
-    table.description = "Raw unstructured customer support and dispute notes ingested directly from Cloud Storage"
-    bq_client.update_table(table, ["description"])
+    try:
+        table = bq_client.get_table(table_id)
+        table.description = "Raw unstructured customer support and dispute notes ingested directly from Cloud Storage"
+        bq_client.update_table(table, ["description"])
+    except Exception:
+        pass
 
-    print(f"Successfully loaded {job.output_rows} rows into {table_id} at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
+    print(f"Successfully loaded {job.output_rows or len(records)} rows into {table_id} at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')}")
 
 
 if __name__ == "__main__":

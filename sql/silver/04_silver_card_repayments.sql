@@ -5,6 +5,9 @@
 -- Partitioning & Clustering: Partitioned by DATE(paid_at), clustered by customer_id
 -- =====================================================================
 
+-- Ensure batch idempotency for repayments in quarantine log
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'card_repayments';
+
 -- STEP 1: STORE REJECTED REPAYMENT ROWS (BR-4)
 -- Rejection Precedence: MISSING_ID -> INVALID_AMOUNT -> INVALID_TIMESTAMP -> UNKNOWN_CUSTOMER
 INSERT INTO `card_silver.rejected_records` (
@@ -64,7 +67,7 @@ WHERE r.rn = 1
   );
 
 -- STEP 2: CREATE CLEAN SILVER REPAYMENTS TABLE
-CREATE OR REPLACE TABLE `card_silver.card_repayments` (
+CREATE TABLE IF NOT EXISTS `card_silver.card_repayments` (
   repayment_id STRING NOT NULL OPTIONS(description = 'Unique repayment transaction identifier'),
   customer_id STRING NOT NULL OPTIONS(description = 'Customer cardholder identifier receiving payment credit, foreign key to customers'),
   paid_at DATETIME NOT NULL OPTIONS(description = 'Repayment processing datetime in Indian Standard Time (Asia/Kolkata)'),
@@ -81,6 +84,9 @@ CLUSTER BY customer_id
 OPTIONS (
   description = 'Clean, deduplicated, and validated credit card repayments table tracking card balance payoffs'
 );
+
+-- Ensure batch idempotency in silver repayments
+DELETE FROM `card_silver.card_repayments` WHERE batch_id = @batch_id;
 
 -- STEP 3: INSERT CLEAN, VALIDATED RECORDS INTO SILVER
 INSERT INTO `card_silver.card_repayments` (

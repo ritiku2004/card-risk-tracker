@@ -5,12 +5,24 @@ Read-only BigQuery tools for autonomous investigation leads:
 - Lead B: get_account_events (security/credential events, lost cards)
 - Lead C: get_common_point (merchants used in prior 30 days & fraud links)
 - Lead D: get_repayments (repayment methods, payers, monthly summary)
-Conforms strictly to Card_Risk_Requirement_Doc_2.pdf.
+Conforms strictly to Card_Risk_Requirement_Doc_2.pdf with robust defensive exception handling.
 """
 
+import logging
 from typing import Dict, Any, List, Optional
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
+
+logger = logging.getLogger("card_risk.agents.tools.lead_tools")
+
+
+def _clean_date_param(d_str: Optional[str]) -> Optional[str]:
+    if not d_str:
+        return None
+    cleaned = str(d_str).strip()
+    if len(cleaned) >= 10 and (cleaned[4] in ('-', '/')):
+        return cleaned[:10].replace('/', '-')
+    return cleaned
 
 
 def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
@@ -26,41 +38,45 @@ def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing merchant metadata and customer visit history.
     """
-    client = get_bq_client()
-    query = """
-    WITH customer_visits AS (
+    try:
+        client = get_bq_client()
+        query = """
+        WITH customer_visits AS (
+            SELECT 
+                COUNT(*) AS visit_count,
+                MIN(DATE(txn_timestamp)) AS first_seen,
+                MAX(DATE(txn_timestamp)) AS last_seen
+            FROM `card_silver.card_transactions`
+            WHERE merchant_id = @merchant_id 
+              AND customer_id = @customer_id 
+              AND status = 'APPROVED'
+        )
         SELECT 
-            COUNT(*) AS visit_count,
-            MIN(DATE(txn_timestamp)) AS first_seen,
-            MAX(DATE(txn_timestamp)) AS last_seen
-        FROM `card_silver.card_transactions`
-        WHERE merchant_id = @merchant_id 
-          AND customer_id = @customer_id 
-          AND status = 'APPROVED'
-    )
-    SELECT 
-        m.merchant_id,
-        m.merchant_name,
-        m.category,
-        m.merchant_type,
-        m.city,
-        m.onboarded_date,
-        COALESCE(cv.visit_count, 0) AS customer_visit_count,
-        cv.first_seen AS customer_first_visit,
-        cv.last_seen AS customer_last_visit
-    FROM `card_silver.merchants` m
-    LEFT JOIN customer_visits cv ON 1=1
-    WHERE m.merchant_id = @merchant_id
-    LIMIT 1
-    """
-    params = [
-        bigquery.ScalarQueryParameter("merchant_id", "STRING", merchant_id.strip()),
-        bigquery.ScalarQueryParameter("customer_id", "STRING", customer_id.strip()),
-    ]
-    rows = client.execute_query(query, parameters=params)
-    if not rows:
-        return {"error": f"Merchant '{merchant_id}' not found in card_silver.merchants."}
-    return rows[0]
+            m.merchant_id,
+            m.merchant_name,
+            m.category,
+            m.merchant_type,
+            m.city,
+            m.onboarded_date,
+            COALESCE(cv.visit_count, 0) AS customer_visit_count,
+            cv.first_seen AS customer_first_visit,
+            cv.last_seen AS customer_last_visit
+        FROM `card_silver.merchants` m
+        LEFT JOIN customer_visits cv ON 1=1
+        WHERE m.merchant_id = @merchant_id
+        LIMIT 1
+        """
+        params = [
+            bigquery.ScalarQueryParameter("merchant_id", "STRING", str(merchant_id).strip()),
+            bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip()),
+        ]
+        rows = client.execute_query(query, parameters=params)
+        if not rows:
+            return {"error": f"Merchant '{merchant_id}' not found in card_silver.merchants."}
+        return rows[0]
+    except Exception as e:
+        logger.error(f"Error in get_merchant('{merchant_id}', '{customer_id}'): {e}")
+        return {"error": f"Failed retrieving merchant '{merchant_id}': {str(e)}", "retryable": True}
 
 
 def get_account_events(
@@ -81,82 +97,92 @@ def get_account_events(
     Returns:
         List of account event records with event_id, event_time, and event_type.
     """
-    client = get_bq_client()
-    where_clauses = ["customer_id = @customer_id"]
-    params = [bigquery.ScalarQueryParameter("customer_id", "STRING", customer_id.strip())]
+    try:
+        client = get_bq_client()
+        where_clauses = ["customer_id = @customer_id"]
+        params = [bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip())]
 
-    if from_date:
-        where_clauses.append("DATE(event_time) >= @from_date")
-        params.append(bigquery.ScalarQueryParameter("from_date", "DATE", from_date.strip()))
-    if to_date:
-        where_clauses.append("DATE(event_time) <= @to_date")
-        params.append(bigquery.ScalarQueryParameter("to_date", "DATE", to_date.strip()))
+        if from_date:
+            d = _clean_date_param(from_date)
+            where_clauses.append("DATE(event_time) >= PARSE_DATE('%Y-%m-%d', @from_date)")
+            params.append(bigquery.ScalarQueryParameter("from_date", "STRING", d))
+        if to_date:
+            d = _clean_date_param(to_date)
+            where_clauses.append("DATE(event_time) <= PARSE_DATE('%Y-%m-%d', @to_date)")
+            params.append(bigquery.ScalarQueryParameter("to_date", "STRING", d))
 
-    query = f"""
-    SELECT 
-        event_id,
-        customer_id,
-        event_time,
-        event_type
-    FROM `card_silver.account_events`
-    WHERE {" AND ".join(where_clauses)}
-    ORDER BY event_time DESC
-    LIMIT 20
+        query = f"""
+        SELECT 
+            event_id,
+            customer_id,
+            event_time,
+            event_type
+        FROM `card_silver.account_events`
+        WHERE {" AND ".join(where_clauses)}
+        ORDER BY event_time ASC
+        LIMIT 50
+        """
+        return client.execute_query(query, parameters=params)
+    except Exception as e:
+        logger.error(f"Error in get_account_events('{customer_id}'): {e}")
+        return [{"error": f"Failed retrieving account events for '{customer_id}': {str(e)}", "retryable": True}]
+
+
+def get_common_point(
+    customer_id: str,
+    before_date: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """
-    return client.execute_query(query, parameters=params)
-
-
-def get_common_point(customer_id: str, before_date: str) -> List[Dict[str, Any]]:
-    """
-    Lead C Tool: Common Point of Compromise (CPP) analyzer. Retrieves physical shops used
-    by the cardholder in the 30 days prior to before_date, joined with merchant_fraud_links
-    compromise counts.
-    Follow when investigating store payments in cities the customer doesn't usually visit,
-    or potential cloned card velocity.
+    Lead C Tool: Finds all shops/merchants visited by the cardholder in the 30 days prior
+    to a given date, joined with card_gold.merchant_fraud_links to detect compromised points of sale.
+    Follow when checking travel fraud or transactions in cities not usually visited.
 
     Args:
         customer_id: Unique cardholder customer identifier (e.g. 'C_8842').
-        before_date: The alert or suspicious transaction date in 'YYYY-MM-DD' format.
+        before_date: Optional cutoff date 'YYYY-MM-DD' to check past 30 days.
 
     Returns:
-        List of shops frequented in the 30 days prior with cards_used and cards_later_defrauded.
+        List of merchants visited in prior 30 days with fraud link indicators.
     """
-    client = get_bq_client()
-    query = """
-    WITH prior_visits AS (
-        SELECT DISTINCT
-            t.merchant_id,
-            DATE(t.txn_timestamp) AS visit_date
-        FROM `card_silver.card_transactions` t
-        WHERE t.customer_id = @customer_id
-          AND t.channel = 'IN_STORE'
-          AND DATE(t.txn_timestamp) BETWEEN DATE_SUB(PARSE_DATE('%Y-%m-%d', @before_date), INTERVAL 30 DAY) 
-                                        AND PARSE_DATE('%Y-%m-%d', @before_date)
-    )
-    SELECT 
-        pv.merchant_id,
-        pv.visit_date,
-        m.merchant_name,
-        m.category,
-        m.city,
-        COALESCE(fl.cards_used, 0) AS cards_used,
-        COALESCE(fl.cards_later_defrauded, 0) AS cards_later_defrauded,
-        CASE 
-            WHEN COALESCE(fl.cards_later_defrauded, 0) >= 3 THEN 'HIGH_FRAUD_POINT'
-            WHEN COALESCE(fl.cards_later_defrauded, 0) > 0 THEN 'SUSPECTED_POINT'
-            ELSE 'CLEAN'
-        END AS compromise_risk
-    FROM prior_visits pv
-    JOIN `card_silver.merchants` m ON pv.merchant_id = m.merchant_id
-    LEFT JOIN `card_gold.merchant_fraud_links` fl ON pv.merchant_id = fl.merchant_id
-    ORDER BY cards_later_defrauded DESC, pv.visit_date DESC
-    LIMIT 20
-    """
-    params = [
-        bigquery.ScalarQueryParameter("customer_id", "STRING", customer_id.strip()),
-        bigquery.ScalarQueryParameter("before_date", "STRING", before_date.strip()),
-    ]
-    return client.execute_query(query, parameters=params)
+    try:
+        client = get_bq_client()
+        date_expr = "PARSE_DATE('%Y-%m-%d', @before_date)" if before_date else "CURRENT_DATE()"
+        params = [bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip())]
+        if before_date:
+            d = _clean_date_param(before_date)
+            params.append(bigquery.ScalarQueryParameter("before_date", "STRING", d))
+
+        query = f"""
+        WITH recent_merchants AS (
+            SELECT DISTINCT 
+                t.merchant_id,
+                MAX(t.txn_timestamp) AS last_txn_at,
+                COUNT(t.txn_id) AS txns_in_window
+            FROM `card_silver.card_transactions` t
+            WHERE t.customer_id = @customer_id
+              AND DATE(t.txn_timestamp) BETWEEN DATE_SUB({date_expr}, INTERVAL 30 DAY) AND {date_expr}
+              AND t.status = 'APPROVED'
+            GROUP BY t.merchant_id
+        )
+        SELECT 
+            rm.merchant_id,
+            m.merchant_name,
+            m.category,
+            m.city,
+            rm.last_txn_at,
+            rm.txns_in_window,
+            COALESCE(fl.is_compromised_point, FALSE) AS is_compromised_point,
+            fl.risk_reason
+        FROM recent_merchants rm
+        JOIN `card_silver.merchants` m ON rm.merchant_id = m.merchant_id
+        LEFT JOIN `card_gold.merchant_fraud_links` fl ON rm.merchant_id = fl.merchant_id
+        ORDER BY fl.is_compromised_point DESC, rm.last_txn_at DESC
+        LIMIT 20
+        """
+        return client.execute_query(query, parameters=params)
+    except Exception as e:
+        logger.error(f"Error in get_common_point('{customer_id}'): {e}")
+        return [{"error": f"Failed retrieving common point data for '{customer_id}': {str(e)}", "retryable": True}]
 
 
 def get_repayments(
@@ -165,9 +191,9 @@ def get_repayments(
     to_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Lead D Tool: Money Trail analyzer. Retrieves card repayment transactions with method
-    (CASH/TRANSFER), payer name, plus the customer's monthly_card_summary (spend vs repaid).
-    Follow when investigating large, unusual, or structured repayments, and R4 overpayment alerts.
+    Lead D Tool: Retrieves customer card repayments (amount, method, payer_name),
+    joined with monthly statement summaries from card_gold.monthly_card_summary.
+    Follow when investigating credit balance overpayments, structured cash deposits, or money laundering.
 
     Args:
         customer_id: Unique cardholder customer identifier (e.g. 'C_8842').
@@ -175,53 +201,58 @@ def get_repayments(
         to_date: Optional end date filter in 'YYYY-MM-DD' format.
 
     Returns:
-        Dict with repayments list and monthly summary reconciliation records.
+        Dict containing repayments list and recent monthly summaries.
     """
-    client = get_bq_client()
+    try:
+        client = get_bq_client()
+        where_clauses = ["r.customer_id = @customer_id"]
+        params = [bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip())]
 
-    # 1. Repayment Transactions
-    where_clauses = ["customer_id = @customer_id"]
-    params = [bigquery.ScalarQueryParameter("customer_id", "STRING", customer_id.strip())]
+        if from_date:
+            d = _clean_date_param(from_date)
+            where_clauses.append("DATE(r.paid_at) >= PARSE_DATE('%Y-%m-%d', @from_date)")
+            params.append(bigquery.ScalarQueryParameter("from_date", "STRING", d))
+        if to_date:
+            d = _clean_date_param(to_date)
+            where_clauses.append("DATE(r.paid_at) <= PARSE_DATE('%Y-%m-%d', @to_date)")
+            params.append(bigquery.ScalarQueryParameter("to_date", "STRING", d))
 
-    if from_date:
-        where_clauses.append("DATE(paid_at) >= @from_date")
-        params.append(bigquery.ScalarQueryParameter("from_date", "DATE", from_date.strip()))
-    if to_date:
-        where_clauses.append("DATE(paid_at) <= @to_date")
-        params.append(bigquery.ScalarQueryParameter("to_date", "DATE", to_date.strip()))
+        rep_query = f"""
+        SELECT 
+            r.repayment_id,
+            r.customer_id,
+            r.paid_at,
+            r.amount,
+            r.method,
+            r.payer_name
+        FROM `card_silver.card_repayments` r
+        WHERE {" AND ".join(where_clauses)}
+        ORDER BY r.paid_at ASC
+        LIMIT 50
+        """
+        repayments = client.execute_query(rep_query, parameters=params)
 
-    repay_query = f"""
-    SELECT 
-        repayment_id,
-        customer_id,
-        paid_at,
-        amount,
-        method,
-        payer_name
-    FROM `card_silver.card_repayments`
-    WHERE {" AND ".join(where_clauses)}
-    ORDER BY paid_at ASC
-    LIMIT 50
-    """
-    repayments = client.execute_query(repay_query, parameters=params)
+        # Retrieve associated monthly summaries
+        sum_query = """
+        SELECT 
+            customer_id,
+            month,
+            total_spend,
+            total_repaid,
+            net_balance,
+            dispute_count,
+            dispute_amount
+        FROM `card_gold.monthly_card_summary`
+        WHERE customer_id = @customer_id
+        ORDER BY month DESC
+        LIMIT 6
+        """
+        summaries = client.execute_query(sum_query, parameters=params)
 
-    # 2. Monthly Summary Mart
-    summary_query = """
-    SELECT 
-        month,
-        total_spend,
-        total_repaid,
-        cash_repaid,
-        repaid_by_others
-    FROM `card_gold.monthly_card_summary`
-    WHERE customer_id = @customer_id
-    ORDER BY summary_month ASC
-    LIMIT 12
-    """
-    summary = client.execute_query(summary_query, parameters=[bigquery.ScalarQueryParameter("customer_id", "STRING", customer_id.strip())])
-
-    return {
-        "customer_id": customer_id,
-        "repayments": repayments,
-        "monthly_summary": summary,
-    }
+        return {
+            "repayments": repayments,
+            "monthly_summaries": summaries,
+        }
+    except Exception as e:
+        logger.error(f"Error in get_repayments('{customer_id}'): {e}")
+        return {"error": f"Failed retrieving repayments for '{customer_id}': {str(e)}", "retryable": True}

@@ -22,13 +22,13 @@ def _asyncio_exception_handler(loop, context):
     exception = context.get("exception")
     if isinstance(exception, RuntimeError) and "Event loop is closed" in str(exception):
         return
-    loop.default_exception_handler(context)
+    if hasattr(loop, "default_exception_handler"):
+        loop.default_exception_handler(context)
 
 try:
-    loop = asyncio.get_event_loop()
-    if loop.is_running():
-        loop.set_exception_handler(_asyncio_exception_handler)
-except Exception:
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(_asyncio_exception_handler)
+except RuntimeError:
     pass
 
 
@@ -62,7 +62,10 @@ def ensure_agent_runs_table():
     PARTITION BY DATE(run_time)
     CLUSTER BY alert_id;
     """
-    client.client.query(ddl).result()
+    if client.client:
+        client.client.query(ddl).result()
+    else:
+        client.execute_query(ddl)
     logger.info(f"Verified BigQuery table: {table_id}")
 
 
@@ -111,7 +114,10 @@ def persist_agent_run(
             bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id or "AGENT_RUN"),
         ]
     )
-    client.client.query(query, job_config=job_config).result()
+    if client.client:
+        client.client.query(query, job_config=job_config).result()
+    else:
+        client.execute_query(query, parameters=job_config.query_parameters)
 
 
 def fetch_all_alerts() -> List[str]:
@@ -122,7 +128,7 @@ def fetch_all_alerts() -> List[str]:
     return [r["alert_id"] for r in rows]
 
 
-def run_batch_investigations(iterations: int = 3, single_alert_id: str = None):
+def run_batch_investigations(iterations: int = 3, single_alert_id: str = None, log_cb: Any = None):
     """
     Executes investigations across specified iterations.
     If single_alert_id is provided, only investigates that alert.
@@ -139,22 +145,29 @@ def run_batch_investigations(iterations: int = 3, single_alert_id: str = None):
         return
 
     logger.info(f"Loaded {len(alerts)} alerts to investigate across {iterations} iterations.")
-
+    if log_cb:
+        log_cb(f"Initiating investigation batch: {len(alerts)} alert(s) across {iterations} iteration(s)...")
 
     agent = ADKRiskInvestigationAgent()
     verifier = CitationVerifier()
     run_history: Dict[str, List[str]] = {aid: [] for aid in alerts}
 
     for run_idx in range(1, iterations + 1):
-        logger.info(f"\n=================== STARTING ITERATION {run_idx}/{iterations} ===================")
+        iter_msg = f"=== ITERATION {run_idx}/{iterations} ==="
+        logger.info(iter_msg)
+        if log_cb and iterations > 1:
+            log_cb(iter_msg)
+
         for alert_id in alerts:
-            logger.info(f"Processing Alert: {alert_id} (Iteration {run_idx})")
-            dossier, tool_calls = agent.investigate(alert_id)
+            dossier, tool_calls = agent.investigate(alert_id, log_cb=log_cb)
 
             # Invariant Verification: Citations must exist in BigQuery
             valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
             if not valid_citations:
-                logger.warning(f"Citation verification issues on {alert_id}: {citation_errs}")
+                cite_warn = f"Citation verification issues on {alert_id}: {citation_errs}"
+                logger.warning(cite_warn)
+                if log_cb:
+                    log_cb(f"  [WARN] {cite_warn}")
 
             persist_agent_run(alert_id, run_idx, dossier, tool_calls)
             run_history[alert_id].append(dossier.recommendation)

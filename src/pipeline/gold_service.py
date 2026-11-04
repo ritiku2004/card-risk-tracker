@@ -45,8 +45,14 @@ class GoldAlertService:
 
     def execute_sql_file(self, file_path: str, batch_id: str) -> None:
         """Helper to execute an external SQL file with @batch_id parameter."""
-        if os.path.exists(file_path):
-            with open(file_path, "r", encoding="utf-8") as f:
+        resolved_path = file_path
+        if not os.path.exists(resolved_path):
+            alt_path = os.path.join("src", file_path) if not file_path.startswith("src") else file_path.replace("src" + os.sep, "")
+            if os.path.exists(alt_path):
+                resolved_path = alt_path
+
+        if os.path.exists(resolved_path):
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 sql = f.read()
             params = [bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id)]
             self.bq.execute_query(sql, parameters=params)
@@ -92,61 +98,14 @@ class GoldAlertService:
         self.execute_sql_file("sql/gold/07_rule_r3_repeat_disputes.sql", batch_id)
         self.execute_sql_file("sql/gold/08_rule_r4_overpayment.sql", batch_id)
 
-        # 6. Incremental Alert Append
-        # Calculate current highest alert number to guarantee continuous IDs (e.g. ALT-202609-001 -> 012 -> 013)
-        max_id_query = """
-        SELECT COALESCE(MAX(SAFE_CAST(SPLIT(alert_id, '-')[SAFE_OFFSET(2)] AS INT64)), 0) AS max_id
-        FROM `card_gold.alerts`
-        WHERE alert_id LIKE 'ALT-202609-%'
-        """
-        max_res = self.bq.execute_query(max_id_query)
-        current_max_id = max_res[0]["max_id"] if max_res else 0
+        # 6. Incremental Alert Append via canonical SQL
+        self.execute_sql_file("sql/gold/09_generate_alerts.sql", batch_id)
 
-        # Insert only candidates that do not already exist in card_gold.alerts for that customer, rule, and alert_date
-        insert_alerts_sql = f"""
-        INSERT INTO `card_gold.alerts` (
-          alert_id, customer_id, rule_id, alert_date,
-          observed_value, threshold_value, triggering_ids, status, batch_id, load_timestamp
-        )
-        WITH all_candidates AS (
-          SELECT * FROM card_gold.v_rule_r1_spend_spike
-          UNION ALL
-          SELECT * FROM card_gold.v_rule_r2_two_cities
-          UNION ALL
-          SELECT * FROM card_gold.v_rule_r3_repeat_disputes
-          UNION ALL
-          SELECT * FROM card_gold.v_rule_r4_overpayment
-        ),
-        first_alerts AS (
-          SELECT *,
-            ROW_NUMBER() OVER(PARTITION BY customer_id, rule_id ORDER BY alert_date ASC) AS rn
-          FROM all_candidates
-        ),
-        filtered_new AS (
-          SELECT 
-            f.customer_id, f.rule_id, f.alert_date, f.observed_value, f.threshold_value, f.triggering_ids
-          FROM first_alerts f
-          LEFT JOIN `card_gold.alerts` existing
-            ON f.customer_id = existing.customer_id 
-           AND f.rule_id = existing.rule_id 
-           AND f.alert_date = existing.alert_date
-          WHERE f.rn = 1 AND existing.alert_id IS NULL
-        )
-        SELECT 
-          CONCAT('ALT-202609-', LPAD(CAST({current_max_id} + ROW_NUMBER() OVER(ORDER BY alert_date ASC, customer_id ASC, rule_id ASC) AS STRING), 3, '0')) AS alert_id,
-          customer_id,
-          rule_id,
-          alert_date,
-          CAST(observed_value AS NUMERIC) AS observed_value,
-          CAST(threshold_value AS NUMERIC) AS threshold_value,
-          triggering_ids,
-          'OPEN' AS status,
-          @batch_id AS batch_id,
-          DATETIME(CURRENT_TIMESTAMP(), "Asia/Kolkata") AS load_timestamp
-        FROM filtered_new
-        ORDER BY alert_id;
-        """
-        self.bq.execute_query(insert_alerts_sql, parameters=params)
+        # 7. BR-4 Generate Scalable Data Quality Report Table
+        self.execute_sql_file("sql/gold/10_dq_report.sql", batch_id)
+
+        # 8. Operational Views for Latest Batch & Trends
+        self.execute_sql_file("sql/gold/11_dq_views.sql", batch_id)
 
         # Query stats
         stat_rows = self.bq.execute_query("""

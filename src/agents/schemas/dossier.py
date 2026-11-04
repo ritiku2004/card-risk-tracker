@@ -80,6 +80,21 @@ class InvestigationDossier(BaseModel):
             data["confidence_reason"] = data.get("justification") or "Direct evidence corroborated across database records"
 
         if "recommendation" in data:
-            data["recommendation"] = str(data["recommendation"]).upper().strip()
+            rec = str(data["recommendation"]).upper().strip()
+            if "CLEAR" in rec:
+                data["recommendation"] = "CLEAR"
+            elif "VERIFY" in rec:
+                data["recommendation"] = "VERIFY"
+            else:
+                data["recommendation"] = "ESCALATE"
+        elif "action" in data:
+            act = str(data["action"]).upper().strip()
+            if "CLEAR" in act:
+                data["recommendation"] = "CLEAR"
+            elif "VERIFY" in act:
+                data["recommendation"] = "VERIFY"
+            else:
+                data["recommendation"] = "ESCALATE"
+
 
         return data

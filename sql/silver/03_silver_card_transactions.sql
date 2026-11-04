@@ -5,6 +5,9 @@
 -- Partitioning & Clustering: Partitioned by DATE(txn_timestamp), clustered by customer_id, merchant_id
 -- =====================================================================
 
+-- Ensure batch idempotency for transactions in quarantine log
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'card_transactions';
+
 -- STEP 1: STORE REJECTED TRANSACTION ROWS (BR-4)
 -- Rejection Precedence: MISSING_ID -> INVALID_AMOUNT -> INVALID_TIMESTAMP -> UNKNOWN_CUSTOMER -> UNKNOWN_MERCHANT
 INSERT INTO `card_silver.rejected_records` (
@@ -67,7 +70,7 @@ WHERE t.rn = 1
   );
 
 -- STEP 2: CREATE CLEAN SILVER TRANSACTIONS TABLE
-CREATE OR REPLACE TABLE `card_silver.card_transactions` (
+CREATE TABLE IF NOT EXISTS `card_silver.card_transactions` (
   txn_id STRING NOT NULL OPTIONS(description = 'Unique transaction identifier from payment network'),
   customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier, foreign key to customers'),
   txn_timestamp DATETIME NOT NULL OPTIONS(description = 'Local transaction authorization datetime in Indian Standard Time (Asia/Kolkata)'),
@@ -88,6 +91,9 @@ CLUSTER BY customer_id, merchant_id
 OPTIONS (
   description = 'Clean, deduplicated, and validated credit card transaction logs with standardized city codes and local IST datetimes'
 );
+
+-- Ensure batch idempotency in silver transactions
+DELETE FROM `card_silver.card_transactions` WHERE batch_id = @batch_id;
 
 -- STEP 3: INSERT CLEAN, VALIDATED RECORDS INTO SILVER
 INSERT INTO `card_silver.card_transactions` (

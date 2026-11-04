@@ -278,7 +278,9 @@ class BronzeIngestionService:
                     rows_loaded = 1
                 else:
                     # Ingest CSV file into temporary staging table with all columns strictly typed as STRING
-                    stage_table = f"card_bronze._stage_{entity_type}_{batch_id.replace('-', '_')}"
+                    safe_batch = re.sub(r'[^A-Za-z0-9_]', '_', batch_id)
+                    safe_entity = re.sub(r'[^A-Za-z0-9_]', '_', entity_type)
+                    stage_table = f"card_bronze._stage_{safe_entity}_{safe_batch}"
                     cols = ENTITY_COLUMNS.get(entity_type, [])
 
                     try:
@@ -299,19 +301,23 @@ class BronzeIngestionService:
                             """
                             self.bq.execute_query(load_sql)
 
-                            # Append into main bronze table with provenance columns
+                            # Append into main bronze table with provenance columns via parameters
                             append_sql = f"""
                             INSERT INTO `{target_table}` (
                               {target_cols}, `source_file`, `batch_id`, `load_timestamp`
                             )
                             SELECT 
                               {select_casts},
-                              '{file_name}' AS source_file,
-                              '{batch_id}' AS batch_id,
+                              @source_file AS source_file,
+                              @batch_id AS batch_id,
                               DATETIME(CURRENT_TIMESTAMP(), 'Asia/Kolkata') AS load_timestamp
                             FROM `{stage_table}`;
                             """
-                            self.bq.execute_query(append_sql)
+                            append_params = [
+                                bigquery.ScalarQueryParameter("source_file", "STRING", file_name),
+                                bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id),
+                            ]
+                            self.bq.execute_query(append_sql, parameters=append_params)
                         else:
                             # Generic fallback
                             load_sql = f"""
@@ -328,12 +334,16 @@ class BronzeIngestionService:
                             INSERT INTO `{target_table}`
                             SELECT 
                               t.*,
-                              '{file_name}' AS source_file,
-                              '{batch_id}' AS batch_id,
+                              @source_file AS source_file,
+                              @batch_id AS batch_id,
                               DATETIME(CURRENT_TIMESTAMP(), 'Asia/Kolkata') AS load_timestamp
                             FROM `{stage_table}` t;
                             """
-                            self.bq.execute_query(append_sql)
+                            append_params = [
+                                bigquery.ScalarQueryParameter("source_file", "STRING", file_name),
+                                bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id),
+                            ]
+                            self.bq.execute_query(append_sql, parameters=append_params)
 
                         # Get row count
                         count_rows = self.bq.execute_query(f"SELECT COUNT(1) AS cnt FROM `{stage_table}`")

@@ -63,8 +63,21 @@ class CitationVerifier:
             # Table outside standard whitelist
             return False, f"Unrecognized source table '{source}' cited in evidence."
 
-        query = f"SELECT 1 FROM `{source}` WHERE {pk_col} = @record_id LIMIT 1"
-        params = [bigquery.ScalarQueryParameter("record_id", "STRING", record_id)]
+        if source == "card_gold.monthly_card_summary":
+            # Supports either standalone customer_id or composite customer_id_YYYY-MM
+            if "_" in record_id and len(record_id.split("_")[-1]) == 7 and "-" in record_id.split("_")[-1]:
+                parts = record_id.rsplit("_", 1)
+                query = f"SELECT 1 FROM `{source}` WHERE customer_id = @cid AND month = @m LIMIT 1"
+                params = [
+                    bigquery.ScalarQueryParameter("cid", "STRING", parts[0]),
+                    bigquery.ScalarQueryParameter("m", "STRING", parts[1]),
+                ]
+            else:
+                query = f"SELECT 1 FROM `{source}` WHERE customer_id = @record_id LIMIT 1"
+                params = [bigquery.ScalarQueryParameter("record_id", "STRING", record_id)]
+        else:
+            query = f"SELECT 1 FROM `{source}` WHERE {pk_col} = @record_id LIMIT 1"
+            params = [bigquery.ScalarQueryParameter("record_id", "STRING", record_id)]
 
         try:
             rows = self.client.execute_query(query, parameters=params)

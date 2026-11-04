@@ -4,6 +4,9 @@
 -- Lineage: Propagates @batch_id and IST load_timestamp
 -- =====================================================================
 
+-- Ensure batch idempotency for disputes in quarantine log
+DELETE FROM card_silver.rejected_records WHERE batch_id = @batch_id AND source_table = 'disputes';
+
 -- STEP 1: STORE REJECTED DISPUTE ROWS (BR-4)
 -- Rejection Precedence: MISSING_ID -> INVALID_DATE -> UNKNOWN_CUSTOMER -> UNKNOWN_TRANSACTION
 INSERT INTO `card_silver.rejected_records` (
@@ -59,7 +62,7 @@ WHERE d.rn = 1
   );
 
 -- STEP 2: CREATE CLEAN SILVER DISPUTES TABLE
-CREATE OR REPLACE TABLE `card_silver.disputes` (
+CREATE TABLE IF NOT EXISTS `card_silver.disputes` (
   dispute_id STRING NOT NULL OPTIONS(description = 'Unique dispute ticket identifier'),
   customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier lodging dispute, foreign key to customers'),
   txn_id STRING NOT NULL OPTIONS(description = 'Disputed transaction identifier, foreign key to card_transactions'),
@@ -75,6 +78,9 @@ CREATE OR REPLACE TABLE `card_silver.disputes` (
 OPTIONS (
   description = 'Clean, deduplicated, and validated customer fraud disputes linked to verified customers and transactions'
 );
+
+-- Ensure batch idempotency in silver disputes
+DELETE FROM `card_silver.disputes` WHERE batch_id = @batch_id;
 
 -- STEP 3: INSERT CLEAN, VALIDATED RECORDS INTO SILVER
 INSERT INTO `card_silver.disputes` (

@@ -10,13 +10,17 @@ Provides interactive web controls for:
 
 import os
 import sys
+import json
 import logging
 from typing import Dict, Any, List, Optional
+from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
+from google.cloud import bigquery
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from src.warehouse.bq_client import get_bq_client
@@ -26,16 +30,30 @@ from src.pipeline.watermark_service import WatermarkService
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.ui.app")
 
-# Initialize pipeline orchestrator and watermark service
-orchestrator = PipelineOrchestrator()
-watermark = WatermarkService()
+# Lazy-loaded singletons for pipeline orchestrator and watermark service
+_orchestrator: Optional[PipelineOrchestrator] = None
+_watermark: Optional[WatermarkService] = None
+
+
+def get_orchestrator() -> PipelineOrchestrator:
+    global _orchestrator
+    if _orchestrator is None:
+        _orchestrator = PipelineOrchestrator()
+    return _orchestrator
+
+
+def get_watermark() -> WatermarkService:
+    global _watermark
+    if _watermark is None:
+        _watermark = WatermarkService()
+    return _watermark
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Ensures BigQuery state tracking and control tables exist on server startup."""
     try:
-        watermark.ensure_control_tables()
+        get_watermark().ensure_control_tables()
         logger.info("BigQuery watermark and control tables initialized on startup.")
     except Exception as e:
         logger.warning(f"Startup table verification warning: {e}")
@@ -68,10 +86,29 @@ async def favicon():
     return Response(status_code=204)
 
 
+@app.get("/healthz")
+@app.get("/health")
+async def health_check():
+    """Service liveness probe for orchestration and container health monitoring."""
+    return JSONResponse(content={
+        "status": "HEALTHY",
+        "service": "card-risk-tracker-workbench",
+        "version": "2.0.0",
+        "timestamp_ist": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S IST")
+    })
+
+
 class TriggerRequest(BaseModel):
     batch_id: Optional[str] = None
     iterations: Optional[int] = 1
     single_alert_id: Optional[str] = None
+
+
+class ReviewSubmission(BaseModel):
+    action: str  # 'APPROVE' or 'OVERRIDE'
+    final_verdict: str  # 'CLEAR', 'VERIFY', 'ESCALATE'
+    notes: str
+    reviewer: Optional[str] = "risk_analyst"
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -84,7 +121,7 @@ async def serve_dashboard(request: Request):
 async def get_pipeline_status():
     """Returns consolidated watermark, batch, and discrepancy counts."""
     try:
-        summary = watermark.get_pipeline_summary()
+        summary = get_watermark().get_pipeline_summary()
         return JSONResponse(content=summary)
     except Exception as e:
         logger.error(f"Error fetching pipeline summary: {e}")
@@ -122,12 +159,147 @@ async def get_recent_alerts():
         return JSONResponse(content=[])
 
 
+@app.get("/api/alerts/{alert_id}")
+async def get_alert_detail(alert_id: str):
+    """Retrieves full details of an alert including tool calls and evidence dossier from agent_runs."""
+    bq = get_bq_client()
+    clean_id = alert_id.strip()
+    alert_query = """
+    SELECT 
+      alert_id,
+      customer_id,
+      rule_id,
+      CAST(alert_date AS STRING) AS alert_date,
+      CAST(observed_value AS FLOAT64) AS observed_value,
+      CAST(threshold_value AS FLOAT64) AS threshold_value,
+      triggering_ids,
+      status,
+      batch_id,
+      FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', load_timestamp) AS load_timestamp
+    FROM `card_gold.alerts`
+    WHERE alert_id = @alert_id
+    LIMIT 1
+    """
+    params = [bigquery.ScalarQueryParameter("alert_id", "STRING", clean_id)]
+    alert_rows = bq.execute_query(alert_query, parameters=params)
+    if not alert_rows:
+        raise HTTPException(status_code=404, detail=f"Alert '{clean_id}' not found.")
+
+    alert_data = dict(alert_rows[0])
+
+    # Query latest agent run
+    run_query = """
+    SELECT 
+      run_number,
+      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      recommendation,
+      confidence,
+      TO_JSON_STRING(tool_calls) AS tool_calls_json,
+      TO_JSON_STRING(output_json) AS output_json_str
+    FROM `card_gold.agent_runs`
+    WHERE alert_id = @alert_id
+    ORDER BY run_time DESC
+    LIMIT 1
+    """
+    run_rows = bq.execute_query(run_query, parameters=params)
+    if run_rows:
+        run = run_rows[0]
+        tool_calls = []
+        dossier = {}
+        if run.get("tool_calls_json"):
+            try:
+                tool_calls = json.loads(run["tool_calls_json"])
+            except Exception:
+                pass
+        if run.get("output_json_str"):
+            try:
+                dossier = json.loads(run["output_json_str"])
+            except Exception:
+                pass
+
+        alert_data["latest_run"] = {
+            "run_number": run.get("run_number"),
+            "run_time_ist": run.get("run_time_ist"),
+            "recommendation": run.get("recommendation"),
+            "confidence": run.get("confidence"),
+            "tool_calls": tool_calls,
+            "dossier": dossier,
+        }
+    else:
+        alert_data["latest_run"] = None
+
+    return JSONResponse(content=alert_data)
+
+
+@app.post("/api/alerts/{alert_id}/review")
+async def review_alert(alert_id: str, submission: ReviewSubmission):
+    """
+    Week 3 Acceptance: Submits human-in-the-loop analyst approval or override with audit notes.
+    Updates alert workflow status and logs audit entry.
+    """
+    bq = get_bq_client()
+    clean_id = alert_id.strip()
+    now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S")
+
+    # 1. Ensure analyst reviews tracking table exists
+    ensure_reviews_table = """
+    CREATE TABLE IF NOT EXISTS `card_gold.analyst_reviews` (
+      alert_id STRING NOT NULL OPTIONS(description = 'Target alert identifier'),
+      action STRING NOT NULL OPTIONS(description = 'APPROVE or OVERRIDE'),
+      final_verdict STRING NOT NULL OPTIONS(description = 'Final verdict: CLEAR, VERIFY, or ESCALATE'),
+      notes STRING NOT NULL OPTIONS(description = 'Analyst review justification notes'),
+      reviewer STRING NOT NULL OPTIONS(description = 'Reviewer username'),
+      reviewed_at DATETIME NOT NULL OPTIONS(description = 'IST timestamp of review submission')
+    )
+    """
+    try:
+        bq.execute_query(ensure_reviews_table)
+    except Exception as e:
+        logger.warning(f"Failed ensuring analyst_reviews table: {e}")
+
+    # 2. Record review audit
+    insert_review = """
+    INSERT INTO `card_gold.analyst_reviews` (alert_id, action, final_verdict, notes, reviewer, reviewed_at)
+    VALUES (@alert_id, @action, @final_verdict, @notes, @reviewer, DATETIME(@reviewed_at))
+    """
+    rev_params = [
+        bigquery.ScalarQueryParameter("alert_id", "STRING", clean_id),
+        bigquery.ScalarQueryParameter("action", "STRING", submission.action.upper()),
+        bigquery.ScalarQueryParameter("final_verdict", "STRING", submission.final_verdict.upper()),
+        bigquery.ScalarQueryParameter("notes", "STRING", submission.notes.strip()),
+        bigquery.ScalarQueryParameter("reviewer", "STRING", (submission.reviewer or "risk_analyst").strip()),
+        bigquery.ScalarQueryParameter("reviewed_at", "STRING", now_ist),
+    ]
+    try:
+        bq.execute_query(insert_review, parameters=rev_params)
+    except Exception as e:
+        logger.warning(f"Could not record analyst review: {e}")
+
+    # 3. Update alert status in card_gold.alerts
+    status_val = f"REVIEWED_{submission.final_verdict.upper()}"
+    update_sql = "UPDATE `card_gold.alerts` SET status = @status WHERE alert_id = @alert_id"
+    up_params = [
+        bigquery.ScalarQueryParameter("status", "STRING", status_val),
+        bigquery.ScalarQueryParameter("alert_id", "STRING", clean_id),
+    ]
+    bq.execute_query(update_sql, parameters=up_params)
+
+    return JSONResponse(content={
+        "status": "SUCCESS",
+        "alert_id": clean_id,
+        "action": submission.action.upper(),
+        "final_verdict": submission.final_verdict.upper(),
+        "new_status": status_val,
+        "reviewed_at": now_ist,
+    })
+
+
 @app.post("/api/pipeline/bronze")
 async def trigger_bronze(req: Optional[TriggerRequest] = None):
     """Triggers Stage 1: GCS Delta Ingestion into Bronze."""
     try:
         custom_batch = req.batch_id if req else None
-        res = orchestrator.run_stage_bronze(custom_batch_id=custom_batch)
+        res = await run_in_threadpool(get_orchestrator().run_stage_bronze, custom_batch_id=custom_batch)
         return JSONResponse(content=res)
     except Exception as e:
         logger.error(f"Bronze ingestion error: {e}")
@@ -139,7 +311,7 @@ async def trigger_silver(req: Optional[TriggerRequest] = None):
     """Triggers Stage 2: Silver Cleansing, Quarantine and BR-4 Invariant Check."""
     try:
         batch_id = req.batch_id if req else None
-        res = orchestrator.run_stage_silver(batch_id=batch_id)
+        res = await run_in_threadpool(get_orchestrator().run_stage_silver, batch_id=batch_id)
         return JSONResponse(content=res)
     except Exception as e:
         logger.error(f"Silver processing error: {e}")
@@ -151,7 +323,7 @@ async def trigger_gold(req: Optional[TriggerRequest] = None):
     """Triggers Stage 3: Gold Analytical Marts & Rule Evaluation."""
     try:
         batch_id = req.batch_id if req else None
-        res = orchestrator.run_stage_gold(batch_id=batch_id)
+        res = await run_in_threadpool(get_orchestrator().run_stage_gold, batch_id=batch_id)
         return JSONResponse(content=res)
     except Exception as e:
         logger.error(f"Gold processing error: {e}")
@@ -164,7 +336,8 @@ async def trigger_agent(req: Optional[TriggerRequest] = None):
     try:
         iterations = req.iterations if req and req.iterations else 1
         single_alert = req.single_alert_id if req else None
-        res = orchestrator.run_stage_agent(
+        res = await run_in_threadpool(
+            get_orchestrator().run_stage_agent,
             iterations=iterations,
             single_alert_id=single_alert,
             only_pending=True,
@@ -181,7 +354,11 @@ async def trigger_master_pipeline(req: Optional[TriggerRequest] = None):
     try:
         custom_batch = req.batch_id if req else None
         iterations = req.iterations if req and req.iterations else 1
-        res = orchestrator.run_end_to_end(custom_batch_id=custom_batch, iterations=iterations)
+        res = await run_in_threadpool(
+            get_orchestrator().run_end_to_end,
+            custom_batch_id=custom_batch,
+            iterations=iterations,
+        )
         return JSONResponse(content=res)
     except Exception as e:
         logger.error(f"End-to-end execution error: {e}")

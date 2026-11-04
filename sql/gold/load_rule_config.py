@@ -71,22 +71,30 @@ def sync_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = N
     """
     bq_client.query(create_table_ddl).result()
 
-    # 2. Insert rows using native DML with typed query parameters (bypasses pandas/pyarrow)
-    insert_sql = f"""
-    INSERT INTO `{table_id}` (rule_id, parameter, value, batch_id, load_timestamp)
-    VALUES (@rule_id, @parameter, @value, @batch_id, DATETIME('{now_ist.strftime("%Y-%m-%d %H:%M:%S")}'))
-    """
+    # 2. Insert rows using a single batched DML query with typed parameters
+    value_clauses = []
+    query_params = [
+        bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id),
+        bigquery.ScalarQueryParameter("load_timestamp", "STRING", now_ist.strftime("%Y-%m-%d %H:%M:%S")),
+    ]
+    for idx, r in enumerate(rows):
+        r_param = f"r_{idx}"
+        p_param = f"p_{idx}"
+        v_param = f"v_{idx}"
+        value_clauses.append(f"(@{r_param}, @{p_param}, @{v_param}, @batch_id, DATETIME(@load_timestamp))")
+        query_params.extend([
+            bigquery.ScalarQueryParameter(r_param, "STRING", str(r["rule_id"]).strip()),
+            bigquery.ScalarQueryParameter(p_param, "STRING", str(r["parameter"]).strip()),
+            bigquery.ScalarQueryParameter(v_param, "NUMERIC", float(r["value"])),
+        ])
 
-    for r in rows:
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter("rule_id", "STRING", str(r["rule_id"]).strip()),
-                bigquery.ScalarQueryParameter("parameter", "STRING", str(r["parameter"]).strip()),
-                bigquery.ScalarQueryParameter("value", "NUMERIC", float(r["value"])),
-                bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id),
-            ]
-        )
-        bq_client.query(insert_sql, job_config=job_config).result()
+    batch_insert_sql = f"""
+    INSERT INTO `{table_id}` (rule_id, parameter, value, batch_id, load_timestamp)
+    VALUES
+      {', '.join(value_clauses)}
+    """
+    job_config = bigquery.QueryJobConfig(query_parameters=query_params)
+    bq_client.query(batch_insert_sql, job_config=job_config).result()
 
     print(f"Successfully synced {len(rows)} rule configuration records from {csv_path} into {table_id} for Batch: {batch_id}")
 
