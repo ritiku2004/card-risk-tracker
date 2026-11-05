@@ -11,6 +11,15 @@ from src.warehouse.bq_client import get_bq_client
 
 logger = logging.getLogger("card_risk.agents.tools.alert_tools")
 
+# In-memory session cache for repeated customer profile lookups within the same process
+_CUSTOMER_SESSION_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def clear_customer_cache():
+    """Clears in-memory customer profile cache."""
+    global _CUSTOMER_SESSION_CACHE
+    _CUSTOMER_SESSION_CACHE.clear()
+
 
 def get_alert(alert_id: str) -> Dict[str, Any]:
     """
@@ -64,6 +73,10 @@ def get_customer(customer_id: str) -> Dict[str, Any]:
         Dict containing customer profile information, baseline average daily spend,
         cities used, and past dispute history with win/loss outcomes.
     """
+    clean_cid = str(customer_id).strip()
+    if clean_cid in _CUSTOMER_SESSION_CACHE:
+        return _CUSTOMER_SESSION_CACHE[clean_cid]
+
     try:
         client = get_bq_client()
         # 1. Customer Demographics and Credit Limit
@@ -84,7 +97,7 @@ def get_customer(customer_id: str) -> Dict[str, Any]:
         WHERE c.customer_id = @customer_id
         LIMIT 1
         """
-        params = [bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip())]
+        params = [bigquery.ScalarQueryParameter("customer_id", "STRING", clean_cid)]
         cust_rows = client.execute_query(cust_query, parameters=params)
         if not cust_rows:
             return {"error": f"Customer '{customer_id}' not found in card_silver.customers."}
@@ -106,6 +119,7 @@ def get_customer(customer_id: str) -> Dict[str, Any]:
         """
         disputes = client.execute_query(disputes_query, parameters=params)
         profile["past_disputes"] = disputes
+        _CUSTOMER_SESSION_CACHE[clean_cid] = profile
         return profile
     except Exception as e:
         logger.error(f"Error in get_customer('{customer_id}'): {e}")

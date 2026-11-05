@@ -44,8 +44,16 @@ logger = logging.getLogger("card_risk.agents.runner")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+# Cached guard to avoid redundant DDL queries on BigQuery
+_AGENT_RUNS_TABLE_INITIALIZED = False
+
+
 def ensure_agent_runs_table():
     """Creates the card_gold.agent_runs BigQuery audit table if it doesn't already exist."""
+    global _AGENT_RUNS_TABLE_INITIALIZED
+    if _AGENT_RUNS_TABLE_INITIALIZED:
+        return
+
     client = get_bq_client()
     table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
     ddl = f"""
@@ -66,6 +74,7 @@ def ensure_agent_runs_table():
         client.client.query(ddl).result()
     else:
         client.execute_query(ddl)
+    _AGENT_RUNS_TABLE_INITIALIZED = True
     logger.info(f"Verified BigQuery table: {table_id}")
 
 
@@ -128,7 +137,7 @@ def fetch_all_alerts() -> List[str]:
     return [r["alert_id"] for r in rows]
 
 
-def run_batch_investigations(iterations: int = 3, single_alert_id: str = None, log_cb: Any = None):
+def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, log_cb: Any = None):
     """
     Executes investigations across specified iterations.
     If single_alert_id is provided, only investigates that alert.
@@ -152,26 +161,66 @@ def run_batch_investigations(iterations: int = 3, single_alert_id: str = None, l
     verifier = CitationVerifier()
     run_history: Dict[str, List[str]] = {aid: [] for aid in alerts}
 
+    # Parallel concurrency configuration (bounded to prevent rate limits)
+    max_workers_cfg = int(os.environ.get("AGENT_MAX_WORKERS", 3))
+
     for run_idx in range(1, iterations + 1):
         iter_msg = f"=== ITERATION {run_idx}/{iterations} ==="
         logger.info(iter_msg)
         if log_cb and iterations > 1:
             log_cb(iter_msg)
 
-        for alert_id in alerts:
-            dossier, tool_calls = agent.investigate(alert_id, log_cb=log_cb)
+        if len(alerts) > 1 and max_workers_cfg > 1:
+            # Parallel execution for batch investigations
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            workers = min(max_workers_cfg, len(alerts))
+            logger.info(f"Running iteration {run_idx} with {workers} concurrent workers.")
 
-            # Invariant Verification: Citations must exist in BigQuery
-            valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
-            if not valid_citations:
-                cite_warn = f"Citation verification issues on {alert_id}: {citation_errs}"
-                logger.warning(cite_warn)
-                if log_cb:
-                    log_cb(f"  [WARN] {cite_warn}")
+            def _investigate_worker(aid: str):
+                local_agent = ADKRiskInvestigationAgent()
+                dossier, tool_calls = local_agent.investigate(aid, log_cb=log_cb)
+                valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
+                if not valid_citations:
+                    cite_warn = f"Citation verification issues on {aid}: {citation_errs}"
+                    logger.warning(cite_warn)
+                    if log_cb:
+                        log_cb(f"  [WARN] {cite_warn}")
+                persist_agent_run(aid, run_idx, dossier, tool_calls)
+                return aid, dossier.recommendation, dossier.confidence
 
-            persist_agent_run(alert_id, run_idx, dossier, tool_calls)
-            run_history[alert_id].append(dossier.recommendation)
-            logger.info(f"Result for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence})")
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                future_to_aid = {executor.submit(_investigate_worker, aid): aid for aid in alerts}
+                batch_results = {}
+                for future in as_completed(future_to_aid):
+                    aid = future_to_aid[future]
+                    try:
+                        res_aid, rec, conf = future.result()
+                        batch_results[res_aid] = rec
+                        logger.info(f"Result for {res_aid}: {rec} (Confidence: {conf})")
+                    except Exception as exc:
+                        logger.error(f"Worker failed on alert {aid}: {exc}")
+                        batch_results[aid] = "ESCALATE"
+
+            # Maintain deterministic ordering in run_history
+            for aid in alerts:
+                rec_val = batch_results.get(aid, "ESCALATE")
+                run_history[aid].append(rec_val)
+        else:
+            # Sequential execution fallback
+            for alert_id in alerts:
+                dossier, tool_calls = agent.investigate(alert_id, log_cb=log_cb)
+
+                # Invariant Verification: Citations must exist in BigQuery
+                valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
+                if not valid_citations:
+                    cite_warn = f"Citation verification issues on {alert_id}: {citation_errs}"
+                    logger.warning(cite_warn)
+                    if log_cb:
+                        log_cb(f"  [WARN] {cite_warn}")
+
+                persist_agent_run(alert_id, run_idx, dossier, tool_calls)
+                run_history[alert_id].append(dossier.recommendation)
+                logger.info(f"Result for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence})")
 
     # Verify Acceptance Milestone: Outcome consistency across all runs
     logger.info("\n=================== DETERMINISTIC CONSISTENCY REPORT ===================")

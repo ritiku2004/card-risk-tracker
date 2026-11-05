@@ -15,6 +15,15 @@ from src.warehouse.bq_client import get_bq_client
 
 logger = logging.getLogger("card_risk.agents.tools.lead_tools")
 
+# In-memory session cache for repeated merchant history lookups
+_MERCHANT_SESSION_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+
+def clear_merchant_cache():
+    """Clears in-memory merchant cache."""
+    global _MERCHANT_SESSION_CACHE
+    _MERCHANT_SESSION_CACHE.clear()
+
 
 def _clean_date_param(d_str: Optional[str]) -> Optional[str]:
     if not d_str:
@@ -38,17 +47,24 @@ def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing merchant metadata and customer visit history.
     """
+    clean_mid = str(merchant_id).strip()
+    clean_cid = str(customer_id).strip()
+    cache_key = (clean_mid, clean_cid)
+    if cache_key in _MERCHANT_SESSION_CACHE:
+        return _MERCHANT_SESSION_CACHE[cache_key]
+
     try:
         client = get_bq_client()
+        # Optimization: Match BigQuery clustering order (customer_id, merchant_id) in WHERE filter
         query = """
         WITH customer_visits AS (
             SELECT 
-                COUNT(*) AS visit_count,
+                COUNT(1) AS visit_count,
                 MIN(DATE(txn_timestamp)) AS first_seen,
                 MAX(DATE(txn_timestamp)) AS last_seen
             FROM `card_silver.card_transactions`
-            WHERE merchant_id = @merchant_id 
-              AND customer_id = @customer_id 
+            WHERE customer_id = @customer_id 
+              AND merchant_id = @merchant_id 
               AND status = 'APPROVED'
         )
         SELECT 
@@ -62,7 +78,7 @@ def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
             cv.first_seen AS customer_first_visit,
             cv.last_seen AS customer_last_visit
         FROM `card_silver.merchants` m
-        LEFT JOIN customer_visits cv ON 1=1
+        CROSS JOIN customer_visits cv
         WHERE m.merchant_id = @merchant_id
         LIMIT 1
         """
@@ -73,6 +89,7 @@ def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
         rows = client.execute_query(query, parameters=params)
         if not rows:
             return {"error": f"Merchant '{merchant_id}' not found in card_silver.merchants."}
+        _MERCHANT_SESSION_CACHE[cache_key] = rows[0]
         return rows[0]
     except Exception as e:
         logger.error(f"Error in get_merchant('{merchant_id}', '{customer_id}'): {e}")
@@ -146,6 +163,7 @@ def get_common_point(
     """
     try:
         client = get_bq_client()
+        # Optimization: Remove redundant DISTINCT in GROUP BY CTE, use COUNT(1), and bind cutoff_date parameter
         date_expr = "PARSE_DATE('%Y-%m-%d', @before_date)" if before_date else "CURRENT_DATE()"
         params = [bigquery.ScalarQueryParameter("customer_id", "STRING", str(customer_id).strip())]
         if before_date:
@@ -154,10 +172,10 @@ def get_common_point(
 
         query = f"""
         WITH recent_merchants AS (
-            SELECT DISTINCT 
+            SELECT 
                 t.merchant_id,
                 MAX(t.txn_timestamp) AS last_txn_at,
-                COUNT(t.txn_id) AS txns_in_window
+                COUNT(1) AS txns_in_window
             FROM `card_silver.card_transactions` t
             WHERE t.customer_id = @customer_id
               AND DATE(t.txn_timestamp) BETWEEN DATE_SUB({date_expr}, INTERVAL 30 DAY) AND {date_expr}

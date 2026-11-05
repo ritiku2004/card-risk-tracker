@@ -68,16 +68,43 @@ ALL_PLAYBOOKS = f"""
 """
 
 
+class DynamicPlaybookRegistry:
+    """
+    Registry for dynamic investigation playbooks and thresholds.
+    Supports runtime registration and hot-reloading when business rules or rule_config change.
+    """
+
+    def __init__(self):
+        self._playbooks = {
+            "R1": PLAYBOOK_R1_SPEND_SPIKE,
+            "R2": PLAYBOOK_R2_TWO_CITIES,
+            "R3": PLAYBOOK_R3_REPEAT_DISPUTES,
+            "R4": PLAYBOOK_R4_OVERPAYING,
+        }
+
+    def register_playbook(self, rule_id: str, playbook_text: str) -> None:
+        """Dynamically registers or updates the playbook for a specific rule."""
+        self._playbooks[rule_id.strip().upper()] = playbook_text.strip()
+
+    def get_playbook(self, rule_id: str) -> str:
+        """Retrieves active playbook for rule, matching rule tokens dynamically."""
+        rule_clean = rule_id.upper()
+        for key in ["R1", "R2", "R3", "R4"]:
+            if key in rule_clean:
+                return self._playbooks.get(key, ALL_PLAYBOOKS)
+        return self._playbooks.get(rule_clean, ALL_PLAYBOOKS)
+
+    def get_all_playbooks(self) -> str:
+        """Returns consolidated text of all active playbooks."""
+        return "\n".join(self._playbooks.values())
+
+
+# Singleton registry instance
+dynamic_playbook_registry = DynamicPlaybookRegistry()
+
+
 def get_playbook_for_rule(rule_id: str) -> str:
-    """Returns the dedicated investigation playbook for a given rule ID."""
-    rule_clean = rule_id.upper()
-    if "R1" in rule_clean:
-        return PLAYBOOK_R1_SPEND_SPIKE
-    elif "R2" in rule_clean:
-        return PLAYBOOK_R2_TWO_CITIES
-    elif "R3" in rule_clean:
-        return PLAYBOOK_R3_REPEAT_DISPUTES
-    elif "R4" in rule_clean:
-        return PLAYBOOK_R4_OVERPAYING
-    return ALL_PLAYBOOKS
+    """Returns the dedicated investigation playbook for a given rule ID via dynamic registry."""
+    return dynamic_playbook_registry.get_playbook(rule_id)
+
 

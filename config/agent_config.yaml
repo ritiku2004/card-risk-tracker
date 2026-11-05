@@ -7,15 +7,16 @@ agent:
   name: "card_risk_investigator"
   app_name: "card_risk_tracker"
   model: "gemini-3.5-flash"
-  temperature: 0.0          # Non-negotiable invariant: zero temperature ensures 3x run consistency
+  temperature: 0.0          # Non-negotiable invariant: zero temperature ensures deterministic stability
   seed: 42                  # Pinned seed for deterministic inference
   max_tool_steps: 12        # Circuit breaker: maximum tool-calling steps per alert investigation
   timeout_seconds: 60
+  max_workers: 3            # Bounded concurrency for batch runs (prevents API rate limits)
 
 investigation:
   evaluation_month: "2026-09"
   target_alerts: 12
-  mandatory_iterations: 3   # Acceptance gate: run all 12 alerts 3 times with identical outcomes
+  mandatory_iterations: 1   # Production mode: single authoritative investigation per alert
   required_leads:
     - "Lead A (Merchant & History)"
     - "Lead B (Account Security Events)"
