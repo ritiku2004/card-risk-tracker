@@ -12,6 +12,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
+from src.core.retry_policy import is_retryable_error
 
 logger = logging.getLogger("card_risk.agents.tools.notes_tools")
 
@@ -92,4 +93,4 @@ def get_notes(
         return rows
     except Exception as e:
         logger.error(f"Error in get_notes: {e}")
-        return [{"error": f"Failed retrieving notes: {str(e)}", "retryable": True}]
+        return [{"error": f"Failed retrieving notes: {str(e)}", "retryable": is_retryable_error(e)}]

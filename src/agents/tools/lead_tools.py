@@ -12,11 +12,12 @@ import logging
 from typing import Dict, Any, List, Optional
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
+from src.core.retry_policy import is_retryable_error
 
 logger = logging.getLogger("card_risk.agents.tools.lead_tools")
 
 # In-memory session cache for repeated merchant history lookups
-_MERCHANT_SESSION_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_MERCHANT_SESSION_CACHE: Dict[tuple[str, str], Dict[str, Any]] = {}
 
 
 def clear_merchant_cache():
@@ -93,7 +94,7 @@ def get_merchant(merchant_id: str, customer_id: str) -> Dict[str, Any]:
         return rows[0]
     except Exception as e:
         logger.error(f"Error in get_merchant('{merchant_id}', '{customer_id}'): {e}")
-        return {"error": f"Failed retrieving merchant '{merchant_id}': {str(e)}", "retryable": True}
+        return {"error": f"Failed retrieving merchant '{merchant_id}': {str(e)}", "retryable": is_retryable_error(e)}
 
 
 def get_account_events(
@@ -142,7 +143,7 @@ def get_account_events(
         return client.execute_query(query, parameters=params)
     except Exception as e:
         logger.error(f"Error in get_account_events('{customer_id}'): {e}")
-        return [{"error": f"Failed retrieving account events for '{customer_id}': {str(e)}", "retryable": True}]
+        return [{"error": f"Failed retrieving account events for '{customer_id}': {str(e)}", "retryable": is_retryable_error(e)}]
 
 
 def get_common_point(
@@ -189,18 +190,19 @@ def get_common_point(
             m.city,
             rm.last_txn_at,
             rm.txns_in_window,
-            COALESCE(fl.is_compromised_point, FALSE) AS is_compromised_point,
-            fl.risk_reason
+            COALESCE(fl.cards_used, 0) AS cards_used,
+            COALESCE(fl.cards_later_defrauded, 0) AS cards_later_defrauded,
+            COALESCE(fl.cards_later_defrauded, 0) > 0 AS is_compromised_point
         FROM recent_merchants rm
         JOIN `card_silver.merchants` m ON rm.merchant_id = m.merchant_id
         LEFT JOIN `card_gold.merchant_fraud_links` fl ON rm.merchant_id = fl.merchant_id
-        ORDER BY fl.is_compromised_point DESC, rm.last_txn_at DESC
+        ORDER BY is_compromised_point DESC, rm.last_txn_at DESC
         LIMIT 20
         """
         return client.execute_query(query, parameters=params)
     except Exception as e:
         logger.error(f"Error in get_common_point('{customer_id}'): {e}")
-        return [{"error": f"Failed retrieving common point data for '{customer_id}': {str(e)}", "retryable": True}]
+        return [{"error": f"Failed retrieving common point data for '{customer_id}': {str(e)}", "retryable": is_retryable_error(e)}]
 
 
 def get_repayments(
@@ -254,16 +256,17 @@ def get_repayments(
         sum_query = """
         SELECT 
             customer_id,
+            summary_month,
             month,
             total_spend,
             total_repaid,
-            net_balance,
-            dispute_count,
-            dispute_amount
+            cash_repaid,
+            repaid_by_others,
+            total_repaid - total_spend AS repayment_excess
         FROM `card_gold.monthly_card_summary`
         WHERE customer_id = @customer_id
         ORDER BY month DESC
-        LIMIT 6
+        LIMIT 6;
         """
         summaries = client.execute_query(sum_query, parameters=params)
 
@@ -273,4 +276,4 @@ def get_repayments(
         }
     except Exception as e:
         logger.error(f"Error in get_repayments('{customer_id}'): {e}")
-        return {"error": f"Failed retrieving repayments for '{customer_id}': {str(e)}", "retryable": True}
+        return {"error": f"Failed retrieving repayments for '{customer_id}': {str(e)}", "retryable": is_retryable_error(e)}

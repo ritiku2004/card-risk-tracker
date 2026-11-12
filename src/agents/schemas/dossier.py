@@ -44,7 +44,7 @@ class InvestigationDossier(BaseModel):
     )
     confidence: Literal["LOW", "MEDIUM", "HIGH"] = Field(
         default="HIGH",
-        description="Confidence level of the recommendation"
+        description="Confidence level of the recommendation; capped by the runtime at MEDIUM for one distinct failed tool and LOW for two or more"
     )
     confidence_reason: str = Field(
         default="Corroborated by historical and transactional records",

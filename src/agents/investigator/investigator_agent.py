@@ -17,6 +17,7 @@ from google.genai import types
 from src.agents.prompts import SYSTEM_INSTRUCTION
 from src.agents.schemas import InvestigationDossier
 from src.agents.tools import ALL_TOOLS
+from src.core.retry_policy import is_retryable_error
 
 logger = logging.getLogger("card_risk.agents.investigator")
 
@@ -25,6 +26,15 @@ try:
     YAML_AVAILABLE = True
 except ImportError:
     YAML_AVAILABLE = False
+
+
+def _tool_response_failed(response: Any) -> bool:
+    """Recognize tool errors, including ADK-wrapped list results."""
+    if isinstance(response, dict):
+        return bool(response.get("error")) or _tool_response_failed(response.get("result"))
+    if isinstance(response, list):
+        return any(_tool_response_failed(item) for item in response)
+    return False
 
 
 def load_agent_config(config_path: str = "config/agent_config.yaml") -> Dict[str, Any]:
@@ -69,6 +79,7 @@ class ADKRiskInvestigationAgent:
             instruction=SYSTEM_INSTRUCTION,
             tools=ALL_TOOLS,
             generate_content_config=gen_cfg,
+            output_schema=InvestigationDossier,
         )
 
         # 2. Initialize ADK Session Service and Runner
@@ -98,6 +109,7 @@ class ADKRiskInvestigationAgent:
             log_cb(f"  [AGENT] {msg_start}")
 
         tool_calls_history: List[Dict[str, Any]] = []
+        failed_tools: set[str] = set()
         final_text = ""
 
         # Optimization: Pre-fetch alert details if available to reduce 1 full LLM roundtrip
@@ -107,8 +119,12 @@ class ADKRiskInvestigationAgent:
         alert_info = {}
         try:
             alert_info = get_alert(alert_id) or {}
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Initial get_alert lookup failed for {alert_id}: {e}")
+            failed_tools.add("get_alert")
+        if _tool_response_failed(alert_info):
+            logger.warning(f"Initial get_alert lookup returned an error for {alert_id}: {alert_info}")
+            failed_tools.add("get_alert")
 
         cid = alert_info.get("customer_id")
         rid = alert_info.get("rule_id")
@@ -213,6 +229,10 @@ class ADKRiskInvestigationAgent:
 
                     # 2. Capture Function Responses (Tool results returned to Gemini)
                     f_resps = event.get_function_responses()
+                    for fr in f_resps or []:
+                        if _tool_response_failed(fr.response):
+                            failed_tools.add(fr.name)
+                            logger.warning(f"Tool '{fr.name}' returned an error for {alert_id}: {fr.response}")
                     if f_resps and tool_calls_history:
                         for idx, fr in enumerate(f_resps):
                             target_idx = len(tool_calls_history) - len(f_resps) + idx
@@ -230,6 +250,12 @@ class ADKRiskInvestigationAgent:
                 break
 
             except Exception as e:
+                if not is_retryable_error(e):
+                    error_msg = f"Non-retryable investigation error on {alert_id}; not restarting: {e}"
+                    logger.error(error_msg)
+                    if log_cb:
+                        log_cb(f"  [ERROR] {error_msg}")
+                    raise
                 logger.warning(f"Transient error running investigation on {alert_id} (attempt {attempt}/{max_investigation_retries}): {e}")
                 if attempt == max_investigation_retries:
                     logger.error(f"Failed all {max_investigation_retries} attempts investigating alert {alert_id}: {e}")
@@ -238,6 +264,21 @@ class ADKRiskInvestigationAgent:
 
         # Parse and validate model final response into InvestigationDossier
         dossier = self._parse_json_response(final_text, alert_id)
+
+        if failed_tools:
+            confidence_cap = "MEDIUM" if len(failed_tools) == 1 else "LOW"
+            confidence_rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+            if confidence_rank[dossier.confidence] > confidence_rank[confidence_cap]:
+                dossier.confidence = confidence_cap
+            dossier.confidence_reason = (
+                f"{dossier.confidence_reason} "
+                f"Tool failure cap: {confidence_cap}; {len(failed_tools)} distinct tool(s) failed: "
+                f"{', '.join(sorted(failed_tools))}."
+            )
+        confidence_msg = f"Confidence for {alert_id}: {dossier.confidence}. {dossier.confidence_reason}"
+        logger.warning(confidence_msg)
+        if log_cb:
+            log_cb(f"  [GUARD] {confidence_msg}")
 
         # Deterministic Safety Invariant: Never CLEAR if red flags exist!
         if dossier.red_flags and dossier.recommendation == "CLEAR":

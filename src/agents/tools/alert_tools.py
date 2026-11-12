@@ -8,6 +8,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
+from src.core.retry_policy import is_retryable_error
 
 logger = logging.getLogger("card_risk.agents.tools.alert_tools")
 
@@ -58,7 +59,7 @@ def get_alert(alert_id: str) -> Dict[str, Any]:
         return rows[0]
     except Exception as e:
         logger.error(f"Error in get_alert('{alert_id}'): {e}")
-        return {"error": f"Failed retrieving alert '{alert_id}': {str(e)}", "retryable": True}
+        return {"error": f"Failed retrieving alert '{alert_id}': {str(e)}", "retryable": is_retryable_error(e)}
 
 
 def get_customer(customer_id: str) -> Dict[str, Any]:
@@ -123,7 +124,7 @@ def get_customer(customer_id: str) -> Dict[str, Any]:
         return profile
     except Exception as e:
         logger.error(f"Error in get_customer('{customer_id}'): {e}")
-        return {"error": f"Failed retrieving customer '{customer_id}': {str(e)}", "retryable": True}
+        return {"error": f"Failed retrieving customer '{customer_id}': {str(e)}", "retryable": is_retryable_error(e)}
 
 
 def _clean_date_param(d_str: Optional[str]) -> Optional[str]:
@@ -189,4 +190,4 @@ def get_transactions(
         return client.execute_query(query, parameters=params)
     except Exception as e:
         logger.error(f"Error in get_transactions('{customer_id}'): {e}")
-        return [{"error": f"Failed retrieving transactions for '{customer_id}': {str(e)}", "retryable": True}]
+        return [{"error": f"Failed retrieving transactions for '{customer_id}': {str(e)}", "retryable": is_retryable_error(e)}]

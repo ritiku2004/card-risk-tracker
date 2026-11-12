@@ -23,7 +23,7 @@ export PYTHONPATH="${PYTHONPATH:-.}"
 # Ensure Vertex AI mode is active for Google Cloud Platform environments
 export GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI:-true}"
 export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-prj-imp-act-fraud}"
-export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
+export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-asia-south1}"
 
 # Execute batch investigation runner
 # Usage:
@@ -33,14 +33,21 @@ export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
 ITERATIONS="${1:-1}"
 ALERT_ID="${2:-}"
 
+if command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+else
+  echo "Error: neither python3 nor python is available." >&2
+  exit 127
+fi
+
 if [ -n "${ALERT_ID}" ]; then
   echo "Running investigation for single alert: ${ALERT_ID} (${ITERATIONS} iteration(s))..."
-  python3 -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS}, single_alert_id='${ALERT_ID}')" || \
-  python -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS}, single_alert_id='${ALERT_ID}')"
+  "${PYTHON_BIN}" -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS}, single_alert_id='${ALERT_ID}')"
 else
   echo "Running investigations with ${ITERATIONS} iteration(s)..."
-  python3 -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS})" || \
-  python -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS})"
+  "${PYTHON_BIN}" -c "from src.agents.orchestration import run_batch_investigations; run_batch_investigations(iterations=${ITERATIONS})"
 fi
 
 
