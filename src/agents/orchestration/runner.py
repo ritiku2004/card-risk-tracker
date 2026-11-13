@@ -136,6 +136,27 @@ def fetch_all_alerts() -> List[str]:
     rows = client.execute_query(query)
     return [r["alert_id"] for r in rows]
 
+def _verify_dossier_confidence(
+    verifier: CitationVerifier,
+    dossier: InvestigationDossier,
+    alert_id: str,
+    log_cb: Any = None,
+) -> None:
+    valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
+    limitations = []
+    if not dossier.evidence:
+        limitations.append("No evidence was cited.")
+    if not valid_citations:
+        limitations.append(f"Citation verification failed: {'; '.join(citation_errs)}")
+    if limitations:
+        dossier.confidence = "LOW"
+        dossier.confidence_reason = f"{dossier.confidence_reason} {' '.join(limitations)}"
+        message = f"Confidence for {alert_id} reduced to LOW: {' '.join(limitations)}"
+        logger.warning(message)
+        if log_cb:
+            log_cb(f"  [GUARD] {message}")
+
+
 
 def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, log_cb: Any = None):
     """
@@ -179,12 +200,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
             def _investigate_worker(aid: str):
                 local_agent = ADKRiskInvestigationAgent()
                 dossier, tool_calls = local_agent.investigate(aid, log_cb=log_cb)
-                valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
-                if not valid_citations:
-                    cite_warn = f"Citation verification issues on {aid}: {citation_errs}"
-                    logger.warning(cite_warn)
-                    if log_cb:
-                        log_cb(f"  [WARN] {cite_warn}")
+                _verify_dossier_confidence(verifier, dossier, aid, log_cb)
                 persist_agent_run(aid, run_idx, dossier, tool_calls)
                 return aid, dossier.recommendation, dossier.confidence
 
@@ -210,13 +226,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
             for alert_id in alerts:
                 dossier, tool_calls = agent.investigate(alert_id, log_cb=log_cb)
 
-                # Invariant Verification: Citations must exist in BigQuery
-                valid_citations, citation_errs = verifier.verify_dossier_citations(dossier)
-                if not valid_citations:
-                    cite_warn = f"Citation verification issues on {alert_id}: {citation_errs}"
-                    logger.warning(cite_warn)
-                    if log_cb:
-                        log_cb(f"  [WARN] {cite_warn}")
+                _verify_dossier_confidence(verifier, dossier, alert_id, log_cb)
 
                 persist_agent_run(alert_id, run_idx, dossier, tool_calls)
                 run_history[alert_id].append(dossier.recommendation)

@@ -43,12 +43,12 @@ class InvestigationDossier(BaseModel):
         description="Which of Leads A, B, C, D were followed and what each lead revealed"
     )
     confidence: Literal["LOW", "MEDIUM", "HIGH"] = Field(
-        default="HIGH",
-        description="Confidence level of the recommendation; capped by the runtime at MEDIUM for one distinct failed tool and LOW for two or more"
+        default="LOW",
+        description="Agent's confidence in the evidence supporting its recommendation, not the risk level; subject to runtime safeguards"
     )
     confidence_reason: str = Field(
-        default="Corroborated by historical and transactional records",
-        description="A clear one-line justification for the assigned confidence rating"
+        default="No confidence rationale was provided by the agent.",
+        description="Explain the evidence supporting the confidence rating and any investigation limitations"
     )
 
     @model_validator(mode="before")
@@ -64,20 +64,18 @@ class InvestigationDossier(BaseModel):
         if "summary" not in data or not data["summary"]:
             data["summary"] = data.get("analyst_summary") or data.get("explanation") or data.get("reason") or "Investigation completed."
 
-        if "confidence" not in data or not data["confidence"]:
-            # If risk_level was provided, map it to confidence
-            risk = str(data.get("risk_level", "")).upper()
-            if risk in ["LOW", "HIGH", "MEDIUM"]:
-                data["confidence"] = "HIGH"
-            else:
-                data["confidence"] = "HIGH"
-        elif str(data.get("confidence", "")).upper() not in ["LOW", "MEDIUM", "HIGH"]:
-            data["confidence"] = "HIGH"
+        confidence = str(data.get("confidence") or "").strip().upper()
+        reason = data.get("confidence_reason") or data.get("justification")
+        if confidence not in ["LOW", "MEDIUM", "HIGH"]:
+            data["confidence"] = "LOW"
+            fallback_reason = (
+                "Confidence was not provided by the agent."
+                if not confidence else "The agent provided an invalid confidence rating."
+            )
+            data["confidence_reason"] = f"{fallback_reason} {reason}" if reason else fallback_reason
         else:
-            data["confidence"] = str(data["confidence"]).upper()
-
-        if "confidence_reason" not in data or not data["confidence_reason"]:
-            data["confidence_reason"] = data.get("justification") or "Direct evidence corroborated across database records"
+            data["confidence"] = confidence
+            data["confidence_reason"] = reason or "No confidence rationale was provided by the agent."
 
         if "recommendation" in data:
             rec = str(data["recommendation"]).upper().strip()

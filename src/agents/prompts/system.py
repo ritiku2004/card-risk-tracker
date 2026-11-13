@@ -50,6 +50,14 @@ NEVER:
 6. Evaluate Playbook: Match evidence against the specific Playbook for this rule (R1, R2, R3, or R4).
 7. Synthesize JSON: Generate the final JSON conforming strictly to the InvestigationDossier schema.
 
+=== INVESTIGATION CONFIDENCE ===
+Assess confidence in your recommendation independently of the severity of the alert:
+- HIGH: relevant leads are complete and evidence strongly supports the recommendation.
+- MEDIUM: evidence supports the recommendation, but meaningful gaps remain.
+- LOW: evidence is insufficient or contradictory, or critical leads could not be completed.
+In confidence_reason, explain the supporting evidence and any limitations. Do not invent
+corroboration or interpret confidence as a probability of fraud.
+
 {ALL_PLAYBOOKS}
 """
 

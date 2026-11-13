@@ -287,8 +287,10 @@ class ADKRiskInvestigationAgent:
             if log_cb:
                 log_cb(f"  [GUARD] {warn_msg}")
             dossier.recommendation = "ESCALATE"
+            dossier.confidence = "LOW"
+            dossier.confidence_reason += " Recommendation changed by the red-flag safety guard; review required."
 
-        res_msg = f"Investigation completed for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence}) | Cited {len(dossier.evidence)} fact(s)"
+        res_msg = f"Investigation completed for {alert_id}: {dossier.recommendation} (Pre-verification confidence: {dossier.confidence}) | Cited {len(dossier.evidence)} fact(s)"
         logger.info(res_msg)
         if log_cb:
             log_cb(f"  [VERDICT] {res_msg}")
@@ -350,6 +352,6 @@ class ADKRiskInvestigationAgent:
                 summary=data.get("analyst_summary") or data.get("explanation") or str(data),
                 customer_questions=data.get("customer_questions", []),
                 leads_followed=data.get("leads_followed", []),
-                confidence="MEDIUM",
-                confidence_reason="Validated with fallback schema mapping",
+                confidence="LOW",
+                confidence_reason="Schema validation failed; fallback discarded the original evidence.",
             )

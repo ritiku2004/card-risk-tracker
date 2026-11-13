@@ -2,735 +2,442 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Card Risk Tracker</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Investigation reports | Card Risk Tracker</title>
   <style>
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    :root { color-scheme: light; --ink: #182b36; --muted: #647782; --line: #e2e8e7; --green: #136b57; --paper: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f5f7f5; color: var(--ink); font: 15px/1.5 "Segoe UI", Arial, sans-serif; }
+    button, input, select { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 3px solid #65bba0; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .topbar { background: #fff; border-bottom: 1px solid var(--line); }
+    .topbar-inner { max-width: 1220px; height: 74px; padding: 0 28px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
+    .brand-mark { width: 39px; height: 39px; border-radius: 12px; display: grid; place-items: center; background: #123f37; color: white; font-size: 19px; font-weight: 700; }
+    .brand-title { display: block; font-size: 15px; font-weight: 750; line-height: 1.2; }
+    .brand-subtitle { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .top-label { font-size: 12px; color: var(--muted); }
+    main { max-width: 1220px; margin: 0 auto; padding: 38px 28px 76px; }
+    .eyebrow { color: var(--green); font-size: 11px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 8px; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.035em; line-height: 1.15; margin-bottom: 9px; }
+    h2 { font-size: 18px; letter-spacing: -.015em; margin-bottom: 7px; }
+    h3 { font-size: 15px; margin-bottom: 5px; }
+    .muted { color: var(--muted); }
+    .page-intro { display: flex; justify-content: space-between; gap: 20px; align-items: end; margin-bottom: 27px; }
+    .page-intro p:last-child { margin-bottom: 0; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 15px; border: 1px solid #d5e0dc; border-radius: 8px; background: white; color: #23483d; text-decoration: none; font-weight: 650; font-size: 13px; white-space: nowrap; }
+    .button:hover { background: #f1f8f4; border-color: #b7cfc2; }
+    .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 9px rgba(30, 55, 43, .035); }
+    .filters { padding: 19px 21px; display: grid; grid-template-columns: minmax(200px, 1fr) 190px 190px; gap: 14px; border-bottom: 1px solid var(--line); }
+    label { display: block; font-size: 12px; font-weight: 650; color: #4a606a; margin-bottom: 6px; }
+    input, select { width: 100%; height: 40px; padding: 0 11px; border: 1px solid #d7e1df; border-radius: 8px; background: white; color: var(--ink); }
+    input::placeholder { color: #99aaa9; }
+    .table-heading { padding: 18px 21px 13px; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .table-heading h2 { margin: 0; }
+    .table-heading span { font-size: 12px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { background: #f8faf8; color: #758781; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; }
+    th, td { padding: 14px 21px; border-bottom: 1px solid #edf1ef; white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: #fbfdfb; }
+    .mono { font-family: Consolas, "Courier New", monospace; font-size: 13px; }
+    .rule-subtitle { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .badge { display: inline-block; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 750; letter-spacing: .025em; }
+    .badge-clear, .badge-high { color: #12634b; background: #e7f5ed; }
+    .badge-verify, .badge-medium { color: #865909; background: #fff4d9; }
+    .badge-escalate, .badge-low { color: #9c3d37; background: #fcebea; }
+    .badge-unknown { color: #5f7072; background: #edf2f0; }
+    .link-button { background: none; border: 0; color: #126b57; font-weight: 700; padding: 4px 0; text-align: left; }
+    .link-button:hover { text-decoration: underline; }
+    .state { text-align: center; padding: 46px 20px; color: var(--muted); }
+    .state strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+    .state p { margin: 0; }
+    .state.error strong { color: #9c3d37; }
+    .state .button { margin-top: 15px; }
+    .back { display: inline-block; margin-bottom: 22px; color: #43675b; font-weight: 650; font-size: 13px; text-decoration: none; }
+    .back:hover { text-decoration: underline; }
+    .report-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 23px; }
+    .report-heading h1 { margin-bottom: 7px; }
+    .metadata { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px 20px; }
+    .report-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; align-items: start; }
+    .report-main, .report-aside { display: grid; gap: 16px; min-width: 0; }
+    .section { padding: 23px 25px; overflow-wrap: anywhere; }
+    .section p:last-child { margin-bottom: 0; }
+    .section-kicker { color: #758984; font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 7px; }
+    .decision { border-left: 4px solid #358e73; }
+    .decision-badges { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 16px; }
+    .decision-badges .badge { font-size: 12px; padding: 6px 10px; }
+    .notice { margin-top: 16px; padding: 10px 12px; border-radius: 8px; background: #f3f8f5; color: #4a655a; font-size: 12px; }
+    .rule-box { background: #f5f8f5; border: 1px solid #e6ede8; border-radius: 10px; padding: 16px; margin-top: 15px; }
+    .rule-values { display: flex; flex-wrap: wrap; gap: 14px 35px; margin-top: 15px; }
+    .rule-value-label { color: var(--muted); font-size: 12px; display: block; }
+    .rule-value { font-weight: 700; display: block; margin-top: 3px; }
+    .list { margin: 12px 0 0; padding-left: 20px; }
+    .list li { padding-left: 3px; margin: 7px 0; }
+    .evidence-item { border-top: 1px solid #edf1ef; padding: 15px 0; }
+    .evidence-item:last-child { padding-bottom: 0; }
+    .evidence-item p { margin-bottom: 6px; }
+    .evidence-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .side-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .footer { max-width: 1220px; margin: auto; padding: 0 28px 28px; color: #83928b; font-size: 12px; }
+    @media (max-width: 750px) {
+      .topbar-inner { padding: 0 18px; }
+      .top-label { display: none; }
+      main { padding: 28px 18px 55px; }
+      .page-intro { align-items: start; }
+      .filters { grid-template-columns: 1fr 1fr; }
+      .filters > div:first-child { grid-column: 1 / -1; }
+      .report-layout { grid-template-columns: 1fr; }
+      .section { padding: 20px; }
+      .table-wrap { overflow: visible; }
+      table, tbody, tr, td { display: block; }
+      thead { display: none; }
+      tbody tr { padding: 12px 20px; border-bottom: 1px solid #edf1ef; }
+      tbody tr:last-child { border-bottom: 0; }
+      td { display: grid; grid-template-columns: 115px minmax(0, 1fr); align-items: baseline; gap: 10px; white-space: normal; border: 0; padding: 5px 0; }
+      td::before { content: attr(data-label); color: #758781; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+      td .rule-subtitle { grid-column: 2; }
     }
-    .font-mono {
-      font-family: 'JetBrains Mono', monospace;
+    @media (max-width: 440px) {
+      .page-intro, .report-heading { flex-direction: column; }
+      .filters { grid-template-columns: 1fr; }
+      .filters > div:first-child { grid-column: auto; }
     }
-    .custom-scrollbar::-webkit-scrollbar {
-      width: 5px;
-      height: 5px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-track {
-      background: #f1f5f9;
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
-      border-radius: 4px;
-    }
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-      background: #94a3b8;
+    @media print {
+      body { background: white; font-size: 11pt; }
+      .topbar, .footer, .back, .print-button, #library-view { display: none !important; }
+      main { max-width: none; padding: 0; }
+      .report-layout { display: block; }
+      .panel { box-shadow: none; margin-bottom: 12px; break-inside: avoid; }
+      .report-aside { display: block; }
+      .badge { border: 1px solid #aaa; }
     }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col antialiased">
-
-  <!-- Header -->
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      <div class="flex items-center space-x-3">
-        <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-xs">
-          <i class="fa-solid fa-shield-halved text-base"></i>
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-base font-semibold text-slate-900 tracking-tight">Card Risk Tracker</h1>
-            <span class="text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-md">Live</span>
-          </div>
-          <p class="text-xs text-slate-500">Credit card fraud monitoring & analyst workbench</p>
-        </div>
-      </div>
-      <div class="flex items-center space-x-3 text-xs">
-        <div class="flex items-center space-x-1.5 bg-slate-50 text-slate-600 px-3 py-1.5 rounded-md border border-slate-200">
-          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span class="font-medium">Asia/Kolkata (IST)</span>
-        </div>
-        <button onclick="fetchAlerts()" class="text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-md border border-slate-200 font-medium transition cursor-pointer flex items-center gap-1.5 shadow-2xs">
-          <i class="fa-solid fa-rotate-right text-xs" id="icon-refresh"></i>
-          <span>Refresh</span>
-        </button>
-      </div>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#" aria-label="Card Risk Tracker reports home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span><span class="brand-title">Card Risk Tracker</span><span class="brand-subtitle">Investigation reports</span></span>
+      </a>
+      <span class="top-label">AI-assisted insights &middot; Human-led decisions</span>
     </div>
   </header>
 
-  <!-- Status Notification Banner -->
-  <div id="execution-banner" class="hidden border-b px-4 py-2 text-xs font-medium sticky top-16 z-20 transition-all flex items-center justify-center gap-2">
-    <span id="execution-banner-text">Ready</span>
-  </div>
-
-  <!-- Main Container -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
-
-    <!-- KPI Metrics Cards -->
-    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Active Batch</p>
-        <p class="text-sm font-semibold font-mono text-slate-900 mt-1 truncate" id="metric-batch">--</p>
-        <p class="text-[11px] text-slate-400 mt-0.5 truncate" id="metric-updated">Checking...</p>
-      </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Raw Ingested</p>
-        <p class="text-xl font-bold font-mono text-slate-900 mt-1" id="metric-bronze">0</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">Records in staging</p>
-      </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Clean Records</p>
-        <p class="text-xl font-bold font-mono text-emerald-600 mt-1" id="metric-silver">0</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">Validated rows</p>
-      </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Quarantine</p>
-        <p class="text-xl font-bold font-mono text-rose-600 mt-1" id="metric-quarantine">0</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">Failed validation</p>
-      </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Pending Alerts</p>
-        <p class="text-xl font-bold font-mono text-amber-600 mt-1" id="metric-alerts">0</p>
-        <p class="text-[11px] text-slate-400 mt-0.5" id="metric-total-alerts">0 total alerts</p>
-      </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-        <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Investigated</p>
-        <p class="text-xl font-bold font-mono text-blue-600 mt-1" id="metric-agent">0</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">Completed reviews</p>
-      </div>
-    </div>
-
-    <!-- Actions Control Panel -->
-    <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+  <main>
+    <section id="library-view" aria-labelledby="library-title">
+      <div class="page-intro">
         <div>
-          <h2 class="text-sm font-semibold text-slate-900">Run Operations</h2>
-          <p class="text-xs text-slate-500">Trigger full workflow or run individual processing steps</p>
+          <p class="eyebrow">Investigation workspace</p>
+          <h1 id="library-title">Investigation reports</h1>
+          <p class="muted">Find an alert and explore the evidence behind the agent's recommendation.</p>
         </div>
-        <button 
-          id="btn-run-all"
-          onclick="requestConfirmation('run-all')" 
-          class="pipeline-action-btn inline-flex items-center justify-center space-x-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs px-4 py-2.5 rounded-lg shadow-2xs transition cursor-pointer">
-          <i class="fa-solid fa-play text-xs" id="icon-run-all"></i>
-          <span id="text-run-all">Run Full Workflow</span>
-        </button>
+        <button id="refresh" class="button" type="button">↻ <span>Refresh reports</span></button>
       </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <!-- Step 1 -->
-        <button 
-          id="btn-bronze"
-          onclick="requestConfirmation('bronze')"
-          class="pipeline-action-btn flex flex-col items-start p-3.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left cursor-pointer group">
-          <div class="flex items-center justify-between w-full mb-1">
-            <span class="text-[11px] font-semibold text-slate-500 uppercase">Step 1</span>
-            <i class="fa-solid fa-cloud-arrow-down text-slate-400 group-hover:text-blue-600 text-xs" id="icon-bronze"></i>
-          </div>
-          <span class="text-xs font-semibold text-slate-900" id="text-bronze">Ingest Raw Data</span>
-          <span class="text-[11px] text-slate-500 mt-0.5">Scan storage and import new transactions</span>
-        </button>
-
-        <!-- Step 2 -->
-        <button 
-          id="btn-silver"
-          onclick="requestConfirmation('silver')"
-          class="pipeline-action-btn flex flex-col items-start p-3.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left cursor-pointer group">
-          <div class="flex items-center justify-between w-full mb-1">
-            <span class="text-[11px] font-semibold text-slate-500 uppercase">Step 2</span>
-            <i class="fa-solid fa-check-double text-slate-400 group-hover:text-blue-600 text-xs" id="icon-silver"></i>
-          </div>
-          <span class="text-xs font-semibold text-slate-900" id="text-silver">Clean & Validate</span>
-          <span class="text-[11px] text-slate-500 mt-0.5">Normalize records and quarantine errors</span>
-        </button>
-
-        <!-- Step 3 -->
-        <button 
-          id="btn-gold"
-          onclick="requestConfirmation('gold')"
-          class="pipeline-action-btn flex flex-col items-start p-3.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left cursor-pointer group">
-          <div class="flex items-center justify-between w-full mb-1">
-            <span class="text-[11px] font-semibold text-slate-500 uppercase">Step 3</span>
-            <i class="fa-solid fa-calculator text-slate-400 group-hover:text-blue-600 text-xs" id="icon-gold"></i>
-          </div>
-          <span class="text-xs font-semibold text-slate-900" id="text-gold">Evaluate Rules</span>
-          <span class="text-[11px] text-slate-500 mt-0.5">Calculate risk features and generate alerts</span>
-        </button>
-
-        <!-- Step 4 -->
-        <button 
-          id="btn-agent"
-          onclick="requestConfirmation('agent')"
-          class="pipeline-action-btn flex flex-col items-start p-3.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left cursor-pointer group">
-          <div class="flex items-center justify-between w-full mb-1">
-            <span class="text-[11px] font-semibold text-slate-500 uppercase">Step 4</span>
-            <i class="fa-solid fa-robot text-slate-400 group-hover:text-blue-600 text-xs" id="icon-agent"></i>
-          </div>
-          <span class="text-xs font-semibold text-slate-900" id="text-agent">Run AI Investigation</span>
-          <span class="text-[11px] text-slate-500 mt-0.5">Analyze pending cases and build evidence</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Active Alerts Table -->
-    <div class="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
-      <div class="p-4 border-b border-slate-200 flex items-center justify-between">
-        <div>
-          <h3 class="text-sm font-semibold text-slate-900">Alerts & Cases</h3>
-          <p class="text-xs text-slate-500">Review flagged transactions and analyst recommendations</p>
+      <div class="panel">
+        <div class="filters">
+          <div><label for="search">Search alert ID</label><input id="search" type="search" placeholder="e.g. ALT-202609-001" autocomplete="off"></div>
+          <div><label for="recommendation-filter">Recommendation</label><select id="recommendation-filter"><option value="">All recommendations</option><option value="CLEAR">Clear</option><option value="VERIFY">Verify</option><option value="ESCALATE">Escalate</option></select></div>
+          <div><label for="confidence-filter">Confidence</label><select id="confidence-filter"><option value="">All confidence levels</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option></select></div>
+        </div>
+        <div class="table-heading"><h2>Alerts &amp; reports</h2><span id="result-count" class="muted" aria-live="polite"></span></div>
+        <div id="library-state" class="state" role="status"><strong>Loading reports</strong><p>Please wait a moment.</p></div>
+        <div id="table-wrap" class="table-wrap" hidden>
+          <table>
+            <thead><tr><th scope="col">Alert</th><th scope="col">Triggered rule</th><th scope="col">Alert date</th><th scope="col">Recommendation</th><th scope="col">Confidence</th><th scope="col">Report</th></tr></thead>
+            <tbody id="report-rows"></tbody>
+          </table>
         </div>
       </div>
+    </section>
 
-      <div class="overflow-x-auto custom-scrollbar">
-        <table class="w-full text-left text-xs">
-          <thead class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
-            <tr>
-              <th class="py-3 px-4">Alert ID</th>
-              <th class="py-3 px-4">Customer</th>
-              <th class="py-3 px-4">Rule</th>
-              <th class="py-3 px-4">Date</th>
-              <th class="py-3 px-4">Status</th>
-              <th class="py-3 px-4">Recommendation</th>
-              <th class="py-3 px-4">Confidence</th>
-              <th class="py-3 px-4">Reviewed</th>
-              <th class="py-3 px-4 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="alerts-table-body" class="divide-y divide-slate-100 text-slate-700">
-            <tr>
-              <td colspan="9" class="text-center py-8 text-slate-400">Loading alerts...</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Activity Log Panel -->
-    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-      <div class="flex items-center justify-between mb-2">
-        <div class="flex items-center space-x-2">
-          <span class="w-2 h-2 rounded-full bg-slate-400" id="console-status-dot"></span>
-          <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider">System Activity</h3>
-        </div>
-        <button onclick="clearConsole()" class="text-xs text-slate-400 hover:text-slate-600 transition">
-          Clear
-        </button>
-      </div>
-      <div 
-        id="console-output" 
-        class="bg-slate-50 border border-slate-200 rounded-lg p-3 font-mono text-[11px] text-slate-700 h-32 overflow-y-auto custom-scrollbar whitespace-pre-wrap leading-relaxed">
-[Ready] Card Risk Tracker initialized. System standing by.
-      </div>
-    </div>
-
-  </main>
-
-  <!-- Centered Confirmation Modal -->
-  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-5 shadow-xl space-y-4 text-left">
-      <div>
-        <h3 class="text-sm font-semibold text-slate-900" id="modal-title">Confirm Action</h3>
-        <p class="text-xs text-slate-500 mt-1" id="modal-description">Are you sure you want to run this task?</p>
-      </div>
-
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-        <button 
-          onclick="closeConfirmationModal()" 
-          class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer">
-          Cancel
-        </button>
-        <button 
-          id="modal-confirm-btn"
-          onclick="executeConfirmedAction()" 
-          class="px-4 py-1.5 rounded-lg text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 transition cursor-pointer shadow-2xs">
-          Confirm
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Centered Alert Review Modal -->
-  <div id="alert-detail-modal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 shadow-xl space-y-5 max-h-[90vh] flex flex-col text-left">
-      
-      <!-- Modal Header -->
-      <div class="flex items-start justify-between border-b border-slate-200 pb-3">
-        <div>
-          <div class="flex items-center gap-2">
-            <h3 class="text-base font-semibold text-slate-900">
-              Alert <span id="modal-alert-id" class="font-mono text-blue-600 font-bold">ALT-XXXX</span>
-            </h3>
-            <span id="modal-alert-status-badge" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">OPEN</span>
-          </div>
-          <p class="text-xs text-slate-500 mt-1 flex items-center gap-3">
-            <span>Customer: <strong id="modal-cust-id" class="font-mono text-slate-800">--</strong></span>
-            <span>Rule: <strong id="modal-rule-id" class="text-slate-800">--</strong></span>
-            <span>Date: <strong id="modal-alert-date" class="text-slate-800">--</strong></span>
-          </p>
-        </div>
-        <button onclick="closeAlertModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition">
-          <i class="fa-solid fa-xmark text-sm"></i>
-        </button>
-      </div>
-
-      <!-- Modal Body -->
-      <div class="overflow-y-auto flex-1 space-y-4 pr-1 custom-scrollbar text-xs">
-
-        <!-- Verdict Summary Box -->
-        <div class="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="font-medium text-slate-600">Recommendation:</span>
-              <span id="modal-rec-badge" class="px-2 py-0.5 rounded text-xs font-semibold">--</span>
-              <span id="modal-conf-badge" class="text-slate-500 text-[11px]">Confidence: --</span>
-            </div>
-            <span id="modal-run-time" class="text-[11px] text-slate-400">Not Run</span>
-          </div>
-          <p id="modal-summary-text" class="text-slate-700 text-xs leading-relaxed">
-            No investigation run recorded yet.
-          </p>
-        </div>
-
-        <!-- Evidence List -->
-        <div>
-          <h4 class="font-semibold text-slate-800 mb-2 flex items-center justify-between">
-            <span>Evidence Cited</span>
-            <span class="text-slate-400 font-normal text-[11px]" id="evidence-count">0 items</span>
-          </h4>
-          <div class="border border-slate-200 rounded-lg overflow-hidden">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
-                <tr>
-                  <th class="py-2 px-3">Source</th>
-                  <th class="py-2 px-3">Record</th>
-                  <th class="py-2 px-3">Fact</th>
-                </tr>
-              </thead>
-              <tbody id="evidence-table-body" class="divide-y divide-slate-100 text-slate-700">
-                <tr><td colspan="3" class="text-center py-4 text-slate-400">No evidence available.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Red Flags -->
-        <div>
-          <h4 class="font-semibold text-slate-800 mb-1">Identified Red Flags</h4>
-          <ul id="red-flags-list" class="list-disc list-inside space-y-0.5 text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-            <li class="text-slate-400">None</li>
-          </ul>
-        </div>
-
-        <!-- Analyst Review Form -->
-        <div class="border-t border-slate-200 pt-3 space-y-3">
-          <h4 class="font-semibold text-slate-800">Analyst Decision</h4>
-          
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-[11px] font-medium text-slate-600 mb-1">Action</label>
-              <select id="analyst-action-select" onchange="handleActionChange()" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500">
-                <option value="APPROVE">Approve Recommendation</option>
-                <option value="OVERRIDE">Override Recommendation</option>
-              </select>
-            </div>
-            <div id="override-verdict-container" class="hidden">
-              <label class="block text-[11px] font-medium text-slate-600 mb-1">Final Verdict</label>
-              <select id="analyst-verdict-select" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500">
-                <option value="ESCALATE">ESCALATE (Confirm fraud/action)</option>
-                <option value="CLEAR">CLEAR (Close as safe)</option>
-                <option value="VERIFY">VERIFY (Contact customer)</option>
-              </select>
-            </div>
-          </div>
-
+    <section id="report-view" aria-labelledby="report-title" hidden>
+      <a class="back" href="#">← Back to reports</a>
+      <div id="report-state" class="panel state" role="status"><strong>Loading report</strong><p>Please wait a moment.</p></div>
+      <article id="report-content" hidden>
+        <div class="report-heading">
           <div>
-            <label class="block text-[11px] font-medium text-slate-600 mb-1">Reviewer Notes</label>
-            <textarea id="analyst-notes-input" rows="2" placeholder="Add justification for audit trail..." class="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500 custom-scrollbar"></textarea>
+            <p class="eyebrow">Investigation report</p>
+            <h1 id="report-title"></h1>
+            <div class="metadata"><span id="report-customer"></span><span id="report-alert-date"></span><span id="report-generated"></span></div>
           </div>
+          <button id="print" class="button print-button" type="button">Print / Save as PDF</button>
         </div>
-
-      </div>
-
-      <!-- Modal Footer -->
-      <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
-        <button onclick="closeAlertModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer">
-          Cancel
-        </button>
-        <button id="btn-submit-review" onclick="submitAnalystReview()" class="px-4 py-1.5 rounded-lg text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 transition shadow-2xs flex items-center gap-1.5 cursor-pointer">
-          <i class="fa-solid fa-check" id="icon-submit-review"></i>
-          <span id="text-submit-review">Submit Decision</span>
-        </button>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- Footer -->
-  <footer class="border-t border-slate-200 bg-white py-3 text-center text-xs text-slate-500">
-    Card Risk Tracker &middot; Enterprise Risk Platform
-  </footer>
+        <div class="report-layout">
+          <div class="report-main">
+            <section class="panel section decision">
+              <p class="section-kicker">Agent assessment</p>
+              <div class="decision-badges"><span id="report-recommendation" class="badge"></span><span id="report-confidence" class="badge"></span></div>
+              <h2>Investigation summary</h2><p id="report-summary"></p>
+              <div class="notice">This is an AI recommendation, not a final decision. Human review is required.</div>
+            </section>
+            <section class="panel section">
+              <p class="section-kicker">Understanding confidence</p><h2>Agent confidence</h2>
+              <p id="confidence-reason"></p>
+              <p class="side-note">This is the agent's assessment of its recommendation, not a probability of fraud. Limitations and failed checks may reduce it.</p>
+            </section>
+            <section class="panel section">
+              <p class="section-kicker">Alert context</p><h2>Why this alert was triggered</h2>
+              <div class="rule-box">
+                <h3 id="rule-name"></h3><p id="rule-description" class="muted"></p>
+                <div class="rule-values"><div><span id="observed-label" class="rule-value-label"></span><span id="observed-value" class="rule-value"></span></div><div><span id="threshold-label" class="rule-value-label"></span><span id="threshold-value" class="rule-value"></span></div></div>
+              </div>
+            </section>
+            <section class="panel section"><p class="section-kicker">Findings</p><h2>Red flags</h2><div id="red-flags"></div></section>
+            <section class="panel section"><p class="section-kicker">Supporting records</p><h2>Evidence cited</h2><p class="side-note">Citations identify source records; they do not independently confirm that each stated fact is accurate.</p><div id="evidence"></div></section>
+            <section class="panel section"><p class="section-kicker">Investigation</p><h2>Leads followed</h2><div id="leads"></div></section>
+            <section id="questions-section" class="panel section" hidden><p class="section-kicker">Next steps</p><h2>Suggested customer questions</h2><div id="questions"></div></section>
+          </div>
+          <aside class="report-aside">
+            <section class="panel section">
+              <p class="section-kicker">Handling this report</p><h2>Confidential information</h2>
+              <p class="side-note">This report may contain sensitive customer information. Share and save it only in approved locations.</p>
+            </section>
+          </aside>
+        </div>
+      </article>
+    </section>
+  </main>
+  <footer class="footer">Card Risk Tracker &middot; Investigation reports</footer>
 
   <script>
-    let pendingStage = null;
-    let isExecuting = false;
-
-    const STAGE_CONFIG = {
-      "run-all": {
-        name: "Full Workflow",
-        title: "Run Full Workflow",
-        description: "Run all four steps sequentially: import raw data, validate records, compute risk rules, and run investigations on pending alerts.",
-      },
-      "bronze": {
-        name: "Raw Ingestion",
-        title: "Run Data Ingestion",
-        description: "Scan cloud storage and import new raw transactions and notes.",
-      },
-      "silver": {
-        name: "Data Cleansing",
-        title: "Clean & Validate Records",
-        description: "Standardize entities, deduplicate records, and quarantine invalid entries.",
-      },
-      "gold": {
-        name: "Rule Evaluation",
-        title: "Evaluate Risk Rules",
-        description: "Rebuild customer risk profiles and evaluate alert rules R1 through R4.",
-      },
-      "agent": {
-        name: "AI Investigation",
-        title: "Run AI Investigation",
-        description: "Analyze unreviewed alerts, verify evidence citations, and build dossiers.",
-      }
+    const rules = {
+      R1: { name: "Spend Spike", description: "Daily approved card spending reached the alert threshold relative to the customer's spending baseline.", observed: "Daily spending", threshold: "Spending threshold", unit: "" },
+      R2: { name: "Two Cities Velocity", description: "Approved in-store transactions occurred in different cities within a short time period.", observed: "Time between transactions", threshold: "Maximum time gap", unit: " minutes" },
+      R3: { name: "Repeat Disputes", description: "The number of disputes in the configured time window reached the alert threshold.", observed: "Disputes observed", threshold: "Minimum disputes", unit: "" },
+      R4: { name: "Overpaying the Card", description: "Cumulative repayments reached the threshold based on the previous month's spending and the configured excess amount.", observed: "Cumulative repayments", threshold: "Repayment threshold", unit: "" }
     };
+    const $ = id => document.getElementById(id);
+    let alerts = [];
+    let libraryLoaded = false;
+    let detailRequest = 0;
 
-    function log(message) {
-      const consoleEl = document.getElementById("console-output");
-      const timeStr = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
-      consoleEl.innerHTML += `\n[${timeStr}] ${message}`;
-      consoleEl.scrollTop = consoleEl.scrollHeight;
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      if (className) node.className = className;
+      return node;
     }
 
-    function clearConsole() {
-      document.getElementById("console-output").innerHTML = "[Console cleared]";
+    function valueOrUnavailable(value) {
+      return value === null || value === undefined || value === "" ? "Not available" : String(value);
     }
 
-    function requestConfirmation(stage) {
-      if (isExecuting) return;
-      pendingStage = stage;
-      const cfg = STAGE_CONFIG[stage];
-      document.getElementById("modal-title").innerText = cfg.title;
-      document.getElementById("modal-description").innerText = cfg.description;
-      document.getElementById("confirm-modal").classList.remove("hidden");
+    function ruleFor(id) {
+      return Object.prototype.hasOwnProperty.call(rules, id) ? rules[id] : { name: "Unknown rule", description: "A description is not available for this rule.", observed: "Observed value", threshold: "Threshold", unit: "" };
     }
 
-    function closeConfirmationModal() {
-      document.getElementById("confirm-modal").classList.add("hidden");
-      pendingStage = null;
+    function formattedValue(value, unit) {
+      if (value === null || value === undefined || value === "") return "Not available";
+      const number = Number(value);
+      return Number.isFinite(number) ? number.toLocaleString("en-IN", { maximumFractionDigits: 20 }) + unit : String(value);
     }
 
-    function executeConfirmedAction() {
-      if (!pendingStage) return;
-      const stage = pendingStage;
-      closeConfirmationModal();
-      triggerPipeline(stage);
+    function badge(value, prefix = "") {
+      const text = valueOrUnavailable(value);
+      const key = String(value || "").toLowerCase();
+      const allowed = ["clear", "verify", "escalate", "high", "medium", "low"];
+      return element("span", prefix + text, `badge badge-${allowed.includes(key) ? key : "unknown"}`);
     }
 
-    // Single source of truth for loading state: exactly ONE spinner in the banner
-    function setRunningState(running, stage = null, completionMessage = null, isError = false) {
-      isExecuting = running;
-      const banner = document.getElementById("execution-banner");
-      const bannerText = document.getElementById("execution-banner-text");
-      const statusDot = document.getElementById("console-status-dot");
-      const allButtons = document.querySelectorAll(".pipeline-action-btn, #btn-refresh-alerts");
-
-      if (running) {
-        banner.className = "border-b px-4 py-2 text-xs font-medium sticky top-16 z-20 flex items-center justify-center gap-2 bg-amber-50 border-amber-200 text-amber-800";
-        const stageName = stage && STAGE_CONFIG[stage] ? STAGE_CONFIG[stage].name : "Processing";
-        bannerText.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-amber-600"></i> Running ${stageName}... Please wait.`;
-        statusDot.className = "w-2 h-2 rounded-full bg-amber-500 animate-pulse";
-
-        allButtons.forEach(btn => {
-          btn.disabled = true;
-          btn.classList.add("opacity-50", "cursor-not-allowed");
-        });
-      } else {
-        allButtons.forEach(btn => {
-          btn.disabled = false;
-          btn.classList.remove("opacity-50", "cursor-not-allowed");
-        });
-
-        if (completionMessage) {
-          if (isError) {
-            banner.className = "border-b px-4 py-2 text-xs font-medium sticky top-16 z-20 flex items-center justify-center gap-2 bg-rose-50 border-rose-200 text-rose-800";
-            bannerText.innerHTML = `<i class="fa-solid fa-circle-xmark text-rose-600"></i> ${completionMessage}`;
-            statusDot.className = "w-2 h-2 rounded-full bg-rose-500";
-          } else {
-            banner.className = "border-b px-4 py-2 text-xs font-medium sticky top-16 z-20 flex items-center justify-center gap-2 bg-emerald-50 border-emerald-200 text-emerald-800";
-            bannerText.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600"></i> ${completionMessage}`;
-            statusDot.className = "w-2 h-2 rounded-full bg-emerald-500";
-          }
-
-          setTimeout(() => {
-            if (!isExecuting) {
-              banner.classList.add("hidden");
-              statusDot.className = "w-2 h-2 rounded-full bg-slate-400";
-            }
-          }, 6000);
-        } else {
-          banner.classList.add("hidden");
-          statusDot.className = "w-2 h-2 rounded-full bg-slate-400";
-        }
+    function setState(container, heading, detail, error = false, retry = null) {
+      container.replaceChildren(element("strong", heading), element("p", detail));
+      container.classList.toggle("error", error);
+      if (retry) {
+        const button = element("button", "Try again", "button");
+        button.type = "button";
+        button.addEventListener("click", retry);
+        container.append(button);
       }
+      container.hidden = false;
     }
 
-    async function updateStats() {
-      try {
-        const res = await fetch("/api/status");
-        if (res.ok) {
-          const data = await res.json();
-          document.getElementById("metric-batch").innerText = data.last_batch_id || "--";
-          document.getElementById("metric-updated").innerText = data.last_updated_at || "Up to date";
-          document.getElementById("metric-bronze").innerText = (data.bronze_count || 0).toLocaleString();
-          document.getElementById("metric-silver").innerText = (data.silver_count || 0).toLocaleString();
-          document.getElementById("metric-quarantine").innerText = (data.rejected_count || 0).toLocaleString();
-          document.getElementById("metric-alerts").innerText = (data.open_alerts || 0).toLocaleString();
-          document.getElementById("metric-total-alerts").innerText = `${data.total_alerts || 0} total alerts`;
-          document.getElementById("metric-agent").innerText = (data.agent_runs_count || 0).toLocaleString();
-        }
-      } catch (err) {
-        console.error("Status check failed:", err);
-      }
+    async function fetchJson(url) {
+      const response = await fetch(url, { headers: { "Accept": "application/json" } });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return response.json();
     }
 
-    let activeAlertId = null;
-    let activeAlertData = null;
-
-    async function fetchAlerts() {
-      const refreshIcon = document.getElementById("icon-refresh");
-      if (refreshIcon) refreshIcon.classList.add("fa-spin");
-
+    async function loadAlerts() {
+      $("table-wrap").hidden = true;
+      $("result-count").textContent = "";
+      setState($("library-state"), "Loading reports", "Please wait a moment.");
+      $("refresh").disabled = true;
       try {
-        const tbody = document.getElementById("alerts-table-body");
-        const res = await fetch("/api/alerts");
-        if (res.ok) {
-          const alerts = await res.json();
-          if (alerts.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">No alerts found.</td></tr>`;
-            return;
-          }
-          tbody.innerHTML = alerts.map(a => {
-            const recBadge = a.recommendation === 'ESCALATE' ? 'bg-rose-50 text-rose-700 border-rose-200' :
-                             a.recommendation === 'CLEAR' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                             a.recommendation === 'VERIFY' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                             'bg-slate-50 text-slate-500 border-slate-200';
-            const statusColor = (a.status || '').startsWith('REVIEWED') ? 'text-emerald-600' :
-                                a.status === 'INVESTIGATED' ? 'text-blue-600' : 'text-slate-700';
-            return `
-              <tr class="hover:bg-slate-50/80 transition">
-                <td class="py-3 px-4 font-mono font-medium text-slate-900">${a.alert_id}</td>
-                <td class="py-3 px-4 font-mono text-slate-600">${a.customer_id}</td>
-                <td class="py-3 px-4 font-semibold text-slate-800">${a.rule_id}</td>
-                <td class="py-3 px-4 text-slate-600">${a.alert_date}</td>
-                <td class="py-3 px-4 font-medium ${statusColor}">${a.status}</td>
-                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded border text-[11px] font-semibold ${recBadge}">${a.recommendation || 'PENDING'}</span></td>
-                <td class="py-3 px-4 text-slate-600">${a.confidence || '--'}</td>
-                <td class="py-3 px-4 text-slate-500 text-[11px]">${a.run_time_ist ? a.run_time_ist.replace(' IST', '') : '--'}</td>
-                <td class="py-3 px-4 text-right">
-                  <button 
-                    onclick="openAlertModal('${a.alert_id}')" 
-                    class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition cursor-pointer">
-                    Review
-                  </button>
-                </td>
-              </tr>
-            `;
-          }).join("");
-        }
-      } catch (err) {
-        console.error("Alerts fetch failed:", err);
+        const data = await fetchJson("/api/alerts");
+        if (!Array.isArray(data)) throw new Error("Unexpected response");
+        alerts = data;
+        libraryLoaded = true;
+        renderLibrary();
+      } catch (error) {
+        libraryLoaded = false;
+        setState($("library-state"), "Unable to load reports", "Please check your connection and try again.", true, loadAlerts);
       } finally {
-        if (refreshIcon) refreshIcon.classList.remove("fa-spin");
+        $("refresh").disabled = false;
       }
     }
 
-    async function openAlertModal(alertId) {
-      activeAlertId = alertId;
-      document.getElementById("modal-alert-id").innerText = alertId;
-      document.getElementById("alert-detail-modal").classList.remove("hidden");
-      document.getElementById("modal-summary-text").innerText = "Loading case details...";
-
-      try {
-        const res = await fetch(`/api/alerts/${encodeURIComponent(alertId)}`);
-        if (!res.ok) throw new Error("Could not load alert details");
-        const data = await res.json();
-        activeAlertData = data;
-
-        document.getElementById("modal-cust-id").innerText = data.customer_id || "--";
-        document.getElementById("modal-rule-id").innerText = data.rule_id || "--";
-        document.getElementById("modal-alert-date").innerText = data.alert_date || "--";
-        document.getElementById("modal-alert-status-badge").innerText = data.status || "OPEN";
-
-        const run = data.latest_run;
-        if (run) {
-          const recBadge = document.getElementById("modal-rec-badge");
-          recBadge.innerText = run.recommendation || "UNKNOWN";
-          recBadge.className = `px-2 py-0.5 rounded text-xs font-semibold ${
-            run.recommendation === 'ESCALATE' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-            run.recommendation === 'CLEAR' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-            'bg-amber-50 text-amber-700 border border-amber-200'
-          }`;
-
-          document.getElementById("modal-conf-badge").innerText = `Confidence: ${run.confidence || '--'}`;
-          document.getElementById("modal-run-time").innerText = run.run_time_ist || "Investigated";
-
-          const dossier = run.dossier || {};
-          document.getElementById("modal-summary-text").innerText = dossier.summary || "Case investigation complete.";
-
-          const evidence = dossier.evidence || [];
-          document.getElementById("evidence-count").innerText = `${evidence.length} items`;
-          const evTbody = document.getElementById("evidence-table-body");
-          evTbody.innerHTML = evidence.length === 0 
-            ? `<tr><td colspan="3" class="text-center py-4 text-slate-400">No evidence recorded.</td></tr>`
-            : evidence.map(e => `
-              <tr>
-                <td class="py-2 px-3 font-medium text-slate-700">${e.source}</td>
-                <td class="py-2 px-3 font-mono text-slate-900 font-semibold">${e.record_id}</td>
-                <td class="py-2 px-3 text-slate-600">${e.fact}</td>
-              </tr>
-            `).join("");
-
-          const flags = dossier.red_flags || [];
-          const flagsList = document.getElementById("red-flags-list");
-          flagsList.innerHTML = flags.length === 0
-            ? `<li class="text-slate-400">No red flags identified.</li>`
-            : flags.map(f => `<li class="text-rose-700">${f}</li>`).join("");
-
-        } else {
-          document.getElementById("modal-rec-badge").innerText = "PENDING";
-          document.getElementById("modal-rec-badge").className = "px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200";
-          document.getElementById("modal-conf-badge").innerText = "Confidence: --";
-          document.getElementById("modal-run-time").innerText = "Not Run";
-          document.getElementById("modal-summary-text").innerText = "Alert is OPEN and waiting for investigation.";
-          document.getElementById("evidence-count").innerText = "0 items";
-          document.getElementById("evidence-table-body").innerHTML = `<tr><td colspan="3" class="text-center py-4 text-slate-400">No evidence available.</td></tr>`;
-          document.getElementById("red-flags-list").innerHTML = `<li class="text-slate-400">None</li>`;
-        }
-      } catch (err) {
-        document.getElementById("modal-summary-text").innerText = `Error: ${err.message}`;
-      }
-    }
-
-    function closeAlertModal() {
-      document.getElementById("alert-detail-modal").classList.add("hidden");
-      activeAlertId = null;
-      activeAlertData = null;
-    }
-
-    function handleActionChange() {
-      const action = document.getElementById("analyst-action-select").value;
-      const overrideBox = document.getElementById("override-verdict-container");
-      if (action === "OVERRIDE") {
-        overrideBox.classList.remove("hidden");
-      } else {
-        overrideBox.classList.add("hidden");
-      }
-    }
-
-    async function submitAnalystReview() {
-      if (!activeAlertId) return;
-      const action = document.getElementById("analyst-action-select").value;
-      const notes = document.getElementById("analyst-notes-input").value.trim();
-
-      if (!notes) {
-        alert("Please add notes before submitting your decision.");
+    function renderLibrary() {
+      if (!libraryLoaded) return;
+      const search = $("search").value.trim().toLowerCase();
+      const recommendation = $("recommendation-filter").value;
+      const confidence = $("confidence-filter").value;
+      const filtered = alerts.filter(alert =>
+        String(alert.alert_id || "").toLowerCase().includes(search) &&
+        (!recommendation || alert.recommendation === recommendation) &&
+        (!confidence || alert.confidence === confidence)
+      );
+      $("result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "alert" : "alerts"}`;
+      const rows = $("report-rows");
+      rows.replaceChildren();
+      if (!filtered.length) {
+        $("table-wrap").hidden = true;
+        setState($("library-state"), alerts.length ? "No matching alerts" : "No alerts available", alerts.length ? "Try changing your search or filters." : "Reports will appear here when alerts are available.");
         return;
       }
-
-      let finalVerdict = "ESCALATE";
-      if (action === "APPROVE") {
-        finalVerdict = activeAlertData && activeAlertData.latest_run ? activeAlertData.latest_run.recommendation : "ESCALATE";
-      } else {
-        finalVerdict = document.getElementById("analyst-verdict-select").value;
-      }
-
-      const btn = document.getElementById("btn-submit-review");
-      const icon = document.getElementById("icon-submit-review");
-      const text = document.getElementById("text-submit-review");
-      btn.disabled = true;
-      icon.className = "fa-solid fa-circle-notch fa-spin";
-      text.innerText = "Submitting...";
-
-      try {
-        const res = await fetch(`/api/alerts/${encodeURIComponent(activeAlertId)}/review`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: action,
-            final_verdict: finalVerdict,
-            notes: notes,
-            reviewer: "risk_analyst",
-          })
-        });
-        const result = await res.json();
-        if (res.ok) {
-          log(`[Review] Recorded ${action} on ${activeAlertId}: ${finalVerdict}`);
-          closeAlertModal();
-          await fetchAlerts();
+      $("library-state").hidden = true;
+      $("table-wrap").hidden = false;
+      for (const alert of filtered) {
+        const row = element("tr");
+        const idCell = element("td", valueOrUnavailable(alert.alert_id), "mono");
+        const ruleCell = element("td", valueOrUnavailable(alert.rule_id), "mono");
+        ruleCell.append(element("span", ruleFor(alert.rule_id).name, "rule-subtitle"));
+        const recommendationCell = element("td");
+        const confidenceCell = element("td");
+        const actionCell = element("td");
+        const hasReport = Boolean(alert.run_time_ist);
+        recommendationCell.append(hasReport ? badge(alert.recommendation) : element("span", "Not investigated", "muted"));
+        confidenceCell.append(hasReport ? badge(alert.confidence) : element("span", "—", "muted"));
+        if (hasReport && alert.alert_id) {
+          const link = element("a", "View report →", "link-button");
+          link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
+          link.setAttribute("aria-label", `View report for ${alert.alert_id}`);
+          actionCell.append(link);
         } else {
-          alert(`Error saving review: ${result.detail || result.message}`);
+          actionCell.append(element("span", "No report yet", "muted"));
         }
-      } catch (e) {
-        alert(`Network error saving review: ${e.message}`);
-      } finally {
-        btn.disabled = false;
-        icon.className = "fa-solid fa-check";
-        text.innerText = "Submit Decision";
+        row.append(idCell, ruleCell, element("td", valueOrUnavailable(alert.alert_date)), recommendationCell, confidenceCell, actionCell);
+        ["Alert", "Triggered rule", "Alert date", "Recommendation", "Confidence", "Report"].forEach((label, index) => {
+          row.children[index].dataset.label = label;
+        });
+        rows.append(row);
       }
     }
 
-    async function triggerPipeline(stage) {
-      setRunningState(true, stage);
-      const stageName = STAGE_CONFIG[stage] ? STAGE_CONFIG[stage].name : stage;
-      log(`Triggering [${stageName}]...`);
+    function renderList(id, items, emptyText) {
+      const container = $(id);
+      container.replaceChildren();
+      if (!Array.isArray(items) || !items.length) {
+        container.append(element("p", emptyText, "muted"));
+        return;
+      }
+      const list = element("ul", null, "list");
+      for (const item of items) list.append(element("li", valueOrUnavailable(item)));
+      container.append(list);
+    }
 
-      let completionMsg = "";
-      let isErr = false;
-
-      try {
-        const endpoint = stage === "run-all" ? "/api/pipeline/run-all" : `/api/pipeline/${stage}`;
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({})
-        });
-        const result = await response.json();
-
-        if (response.ok) {
-          completionMsg = `[${stageName}] Completed successfully.`;
-          log(`${completionMsg}`);
-        } else {
-          isErr = true;
-          completionMsg = `[${stageName}] Failed: ${result.detail || result.message || 'Error occurred'}`;
-          log(`${completionMsg}`);
-        }
-      } catch (e) {
-        isErr = true;
-        completionMsg = `Connection error executing [${stageName}]: ${e.message}`;
-        log(`${completionMsg}`);
-      } finally {
-        setRunningState(false, stage, completionMsg, isErr);
-        await updateStats();
-        await fetchAlerts();
+    function renderEvidence(items) {
+      const container = $("evidence");
+      container.replaceChildren();
+      if (!Array.isArray(items) || !items.length) {
+        container.append(element("p", "No evidence was recorded for this report.", "muted"));
+        return;
+      }
+      for (const item of items) {
+        const record = item && typeof item === "object" ? item : {};
+        const box = element("div", null, "evidence-item");
+        box.append(element("p", valueOrUnavailable(record.fact)));
+        box.append(element("div", `Source: ${valueOrUnavailable(record.source)} · Record: ${valueOrUnavailable(record.record_id)}`, "evidence-meta"));
+        container.append(box);
       }
     }
 
-    window.addEventListener("DOMContentLoaded", () => {
-      updateStats();
-      fetchAlerts();
-      setInterval(updateStats, 12000);
-    });
+    function renderReport(alert) {
+      const run = alert.latest_run;
+      if (!run) {
+        setState($("report-state"), "No investigation report yet", "This alert has not been investigated.");
+        return;
+      }
+      if (!run.dossier || typeof run.dossier !== "object" || Array.isArray(run.dossier)) throw new Error("Invalid report");
+      const dossier = run.dossier;
+      const rule = ruleFor(alert.rule_id);
+      $("report-title").textContent = valueOrUnavailable(alert.alert_id);
+      $("report-customer").textContent = `Customer: ${valueOrUnavailable(alert.customer_id)}`;
+      $("report-alert-date").textContent = `Alert date: ${valueOrUnavailable(alert.alert_date)}`;
+      $("report-generated").textContent = `Generated: ${valueOrUnavailable(run.run_time_ist)}`;
+      const rec = badge(run.recommendation, "Recommendation: ");
+      $("report-recommendation").className = rec.className;
+      $("report-recommendation").textContent = rec.textContent;
+      const conf = badge(run.confidence, "Confidence: ");
+      $("report-confidence").className = conf.className;
+      $("report-confidence").textContent = conf.textContent;
+      $("report-summary").textContent = dossier.summary || "No summary was provided.";
+      $("confidence-reason").textContent = dossier.confidence_reason || "No confidence explanation was provided.";
+      $("rule-name").textContent = `${valueOrUnavailable(alert.rule_id)} — ${rule.name}`;
+      $("rule-description").textContent = rule.description;
+      $("observed-label").textContent = rule.observed;
+      $("threshold-label").textContent = rule.threshold;
+      $("observed-value").textContent = formattedValue(alert.observed_value, rule.unit);
+      $("threshold-value").textContent = formattedValue(alert.threshold_value, rule.unit);
+      renderList("red-flags", dossier.red_flags, "No red flags were recorded.");
+      renderEvidence(dossier.evidence);
+      renderList("leads", dossier.leads_followed, "No leads were recorded.");
+      $("questions-section").hidden = run.recommendation !== "VERIFY";
+      renderList("questions", dossier.customer_questions, "No customer questions were provided.");
+      $("report-state").hidden = true;
+      $("report-content").hidden = false;
+    }
+
+    async function showReport(alertId) {
+      const requestId = ++detailRequest;
+      $("library-view").hidden = true;
+      $("report-view").hidden = false;
+      $("report-content").hidden = true;
+      setState($("report-state"), "Loading report", "Please wait a moment.");
+      try {
+        const alert = await fetchJson(`/api/alerts/${encodeURIComponent(alertId)}`);
+        if (requestId !== detailRequest) return;
+        renderReport(alert);
+      } catch (error) {
+        if (requestId !== detailRequest) return;
+        setState($("report-state"), "Unable to load this report", "The report may be unavailable or could not be read. Please try again.", true, () => showReport(alertId));
+      }
+    }
+
+    function navigate() {
+      const prefix = "#report/";
+      if (location.hash.startsWith(prefix)) {
+        try {
+          const id = decodeURIComponent(location.hash.slice(prefix.length));
+          if (id) { showReport(id); return; }
+        } catch (error) {
+          detailRequest++;
+          $("library-view").hidden = true;
+          $("report-view").hidden = false;
+          $("report-content").hidden = true;
+          setState($("report-state"), "Invalid report link", "Return to reports and select an alert.", true);
+          return;
+        }
+      }
+      detailRequest++;
+      $("report-view").hidden = true;
+      $("library-view").hidden = false;
+      if (!libraryLoaded) loadAlerts();
+    }
+
+    $("refresh").addEventListener("click", loadAlerts);
+    $("search").addEventListener("input", renderLibrary);
+    $("recommendation-filter").addEventListener("change", renderLibrary);
+    $("confidence-filter").addEventListener("change", renderLibrary);
+    $("print").addEventListener("click", () => window.print());
+    window.addEventListener("hashchange", navigate);
+    navigate();
   </script>
 </body>
 </html>

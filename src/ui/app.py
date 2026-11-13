@@ -1,11 +1,6 @@
 """
 src/ui/app.py
-Card Risk Tracker - FastAPI Review Screen & Pipeline Workbench.
-Provides interactive web controls for:
-  - Master End-to-End Pipeline Trigger
-  - Granular Step Buttons (Bronze Ingestion, Silver Cleansing, Gold Marts, AI Agent)
-  - Real-time BigQuery Watermark & Invariant Audit Metrics
-  - Live Alert Review Table
+Card Risk Tracker - FastAPI investigation reports and existing pipeline APIs.
 """
 
 import os
@@ -113,7 +108,7 @@ class ReviewSubmission(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_dashboard(request: Request):
-    """Renders the main Workbench control dashboard."""
+    """Renders the investigation report library."""
     return templates.TemplateResponse(request=request, name="index.html")
 
 
@@ -131,7 +126,6 @@ async def get_pipeline_status():
 @app.get("/api/alerts")
 async def get_recent_alerts():
     """Retrieves all current alerts joined with their latest agent investigation outcome."""
-    bq = get_bq_client()
     query = """
     SELECT 
       a.alert_id,
@@ -152,11 +146,12 @@ async def get_recent_alerts():
     ORDER BY a.alert_id ASC
     """
     try:
+        bq = get_bq_client()
         rows = bq.execute_query(query)
         return JSONResponse(content=rows)
-    except Exception as e:
-        logger.warning(f"Could not load alerts list: {e}")
-        return JSONResponse(content=[])
+    except Exception:
+        logger.exception("Could not load alerts list")
+        raise HTTPException(status_code=503, detail="Unable to load investigation reports.")
 
 
 @app.get("/api/alerts/{alert_id}")
@@ -205,17 +200,20 @@ async def get_alert_detail(alert_id: str):
     if run_rows:
         run = run_rows[0]
         tool_calls = []
-        dossier = {}
+        dossier = None
         if run.get("tool_calls_json"):
             try:
                 tool_calls = json.loads(run["tool_calls_json"])
             except Exception:
                 pass
-        if run.get("output_json_str"):
-            try:
-                dossier = json.loads(run["output_json_str"])
-            except Exception:
-                pass
+        try:
+            dossier = json.loads(run["output_json_str"])
+        except (KeyError, TypeError, json.JSONDecodeError):
+            logger.exception("Could not parse investigation dossier for alert %s", clean_id)
+            raise HTTPException(status_code=500, detail="Unable to read the investigation report.")
+        if not isinstance(dossier, dict):
+            logger.error("Investigation dossier for alert %s is not a JSON object", clean_id)
+            raise HTTPException(status_code=500, detail="Unable to read the investigation report.")
 
         alert_data["latest_run"] = {
             "run_number": run.get("run_number"),
