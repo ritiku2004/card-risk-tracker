@@ -2,7 +2,7 @@
 
 import asyncio
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -22,9 +22,11 @@ TOKEN_FIELDS = {
     "total_tokens": "total_token_count",
 }
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(IST).isoformat()
 
 
 def tool_response_failed(response: Any) -> bool:
