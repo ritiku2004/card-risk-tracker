@@ -133,7 +133,7 @@ class InvestigationMetrics:
             row["model"] = response.model_version or self.model_name
             if response.usage_metadata is not None:
                 row["usage"] = response.usage_metadata.model_dump(mode="json", exclude_none=True)
-            row["cache_creation_input_tokens"] = response.cache_creation_token_count
+            row["cache_creation_input_tokens"] = getattr(response, "cache_creation_token_count", None)
             if response.error_code:
                 row["error"] = response.error_message or response.error_code
 
