@@ -11,26 +11,10 @@ Executes the mandatory Week 2-3 acceptance milestone:
 import os
 import sys
 import json
-import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any
 from google.cloud import bigquery
-
-# Suppress harmless asyncio background cleanup error on closed loops
-def _asyncio_exception_handler(loop, context):
-    exception = context.get("exception")
-    if isinstance(exception, RuntimeError) and "Event loop is closed" in str(exception):
-        return
-    if hasattr(loop, "default_exception_handler"):
-        loop.default_exception_handler(context)
-
-try:
-    loop = asyncio.get_running_loop()
-    loop.set_exception_handler(_asyncio_exception_handler)
-except RuntimeError:
-    pass
-
 
 from src.warehouse.bq_client import get_bq_client
 from src.agents.investigator import ADKRiskInvestigationAgent

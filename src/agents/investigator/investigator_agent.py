@@ -6,10 +6,14 @@ Follows Google ADK open-source architecture standards and Card_Risk_Requirement_
 """
 
 import os
+import asyncio
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from typing import Dict, Any, List, Tuple
 from google.adk import Agent
+from google.adk.models import Gemini
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -92,6 +96,33 @@ class ADKRiskInvestigationAgent:
         )
 
     def investigate(self, alert_id: str, log_cb: Any = None) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
+        """Run an investigation synchronously with loop-scoped client cleanup."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError :
+            return asyncio.run(self._investigate_with_cleanup(alert_id , log_cb))
+
+        # Keep the synchronous API usable by callers already running an event loop.
+        with ThreadPoolExecutor(max_workers = 1) as executor:
+            return executor.submit(
+                lambda: asyncio.run(self._investigate_with_cleanup(alert_id , log_cb))
+            ).result()
+
+    async def _investigate_with_cleanup(
+        self , alert_id: str , log_cb:Any = None,
+    ) -> Tuple[InvestigationDossier , List[Dict[str , Any]]]:
+        model = Gemini(model = self.model_name)
+        self.agent.model = model
+        with model.api_client as client:
+            async with client.aio:
+                try:
+                    return await self._investigate_async(alert_id , log_cb)
+                finally:
+                    await self.runner.close()
+    
+    async def _investigate_async(
+        self , alert_id:str , log_cb: Any = None,
+    ) -> Tuple[InvestigationDossier , List[Dict[str , Any]]]:
         """
         Runs an end-to-end investigation for a single alert_id using the official Google ADK Runner.
         Captures every intermediate function call and function response Event for BigQuery audit logging.
@@ -190,61 +221,58 @@ class ADKRiskInvestigationAgent:
         )
 
         # Execute using official ADK Runner event stream with exponential backoff on transient errors
-        import time
-
         max_investigation_retries = 3
-        events = None
         for attempt in range(1, max_investigation_retries + 1):
             try:
                 step = 0
-                events = self.runner.run(
+                async with aclosing(self.runner.run_async(
                     user_id="risk_analyst",
                     session_id=f"session_{alert_id}",
                     new_message=new_message,
-                )
-                for event in events:
-                    # 1. Capture Function Calls (Tool invocations)
-                    f_calls = event.get_function_calls()
-                    if f_calls:
-                        step += 1
-                        if step > self.max_tool_steps:
-                            cb_msg = f"Circuit breaker triggered: Exceeded max_tool_steps ({self.max_tool_steps}) on {alert_id}. Halting tool execution."
-                            logger.warning(cb_msg)
-                            if log_cb:
-                                log_cb(f"  [CIRCUIT_BREAKER] {cb_msg}")
-                            break
+                )) as events:
+                    async for event in events:
+                        # 1. Capture Function Calls (Tool invocations)
+                        f_calls = event.get_function_calls()
+                        if f_calls:
+                            step += 1
+                            if step > self.max_tool_steps:
+                                cb_msg = f"Circuit breaker triggered: Exceeded max_tool_steps ({self.max_tool_steps}) on {alert_id}. Halting tool execution."
+                                logger.warning(cb_msg)
+                                if log_cb:
+                                    log_cb(f"  [CIRCUIT_BREAKER] {cb_msg}")
+                                break
 
-                        for fc in f_calls:
-                            tool_name = fc.name
-                            tool_args = dict(fc.args) if fc.args else {}
-                            tool_calls_history.append({
-                                "step": step,
-                                "tool": tool_name,
-                                "input": tool_args,
-                            })
-                            log_msg = f"  -> Step {step}: Called tool '{tool_name}' with args {tool_args}"
-                            logger.info(log_msg)
-                            if log_cb:
-                                log_cb(f"  [TOOL] {log_msg}")
+                            for fc in f_calls:
+                                tool_name = fc.name
+                                tool_args = dict(fc.args) if fc.args else {}
+                                tool_calls_history.append({
+                                    "step": step,
+                                    "tool": tool_name,
+                                    "input": tool_args,
+                                })
+                                log_msg = f"  -> Step {step}: Called tool '{tool_name}' with args {tool_args}"
+                                logger.info(log_msg)
+                                if log_cb:
+                                    log_cb(f"  [TOOL] {log_msg}")
 
-                    # 2. Capture Function Responses (Tool results returned to Gemini)
-                    f_resps = event.get_function_responses()
-                    for fr in f_resps or []:
-                        if _tool_response_failed(fr.response):
-                            failed_tools.add(fr.name)
-                            logger.warning(f"Tool '{fr.name}' returned an error for {alert_id}: {fr.response}")
-                    if f_resps and tool_calls_history:
-                        for idx, fr in enumerate(f_resps):
-                            target_idx = len(tool_calls_history) - len(f_resps) + idx
-                            if 0 <= target_idx < len(tool_calls_history):
-                                tool_calls_history[target_idx]["output"] = fr.response
+                        # 2. Capture Function Responses (Tool results returned to Gemini)
+                        f_resps = event.get_function_responses()
+                        for fr in f_resps or []:
+                            if _tool_response_failed(fr.response):
+                                failed_tools.add(fr.name)
+                                logger.warning(f"Tool '{fr.name}' returned an error for {alert_id}: {fr.response}")
+                        if f_resps and tool_calls_history:
+                            for idx, fr in enumerate(f_resps):
+                                target_idx = len(tool_calls_history) - len(f_resps) + idx
+                                if 0 <= target_idx < len(tool_calls_history):
+                                    tool_calls_history[target_idx]["output"] = fr.response
 
-                    # 3. Capture Final LLM Response Text
-                    if event.is_final_response():
-                        if event.message and event.message.parts:
-                            for part in event.message.parts:
-                                if hasattr(part, "text") and part.text:
-                                    final_text += part.text
+                        # 3. Capture Final LLM Response Text
+                        if event.is_final_response():
+                            if event.message and event.message.parts:
+                                for part in event.message.parts:
+                                    if hasattr(part, "text") and part.text:
+                                        final_text += part.text
 
                 # If execution completed cleanly or captured final response, exit retry loop
                 break
@@ -260,7 +288,7 @@ class ADKRiskInvestigationAgent:
                 if attempt == max_investigation_retries:
                     logger.error(f"Failed all {max_investigation_retries} attempts investigating alert {alert_id}: {e}")
                     raise
-                time.sleep(2 ** attempt)
+                await asyncio.sleep(2 ** attempt)
 
         # Parse and validate model final response into InvestigationDossier
         dossier = self._parse_json_response(final_text, alert_id)
