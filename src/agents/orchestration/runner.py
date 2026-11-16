@@ -79,6 +79,26 @@ def ensure_agent_runs_table():
     logger.info(f"Verified BigQuery table: {table_id}")
 
 
+def _next_run_number(alert_id: str, fallback_run_number: int | None = None) -> int:
+    """Returns the next sequential run number for an alert, persisting history across batches."""
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    query = f"""
+    SELECT COALESCE(MAX(run_number), 0) + 1 AS next_run_number
+    FROM `{table_id}`
+    WHERE alert_id = @alert_id
+    """
+    try:
+        rows = get_bq_client().execute_query(
+            query,
+            parameters=[bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id)],
+        )
+        if rows:
+            return int(rows[0].get("next_run_number") or 1)
+    except Exception:
+        logger.warning("Could not resolve next run number for %s; using fallback %s", alert_id, fallback_run_number or 1)
+    return int(fallback_run_number or 1)
+
+
 def persist_agent_run(
     alert_id: str,
     run_number: int,
@@ -90,6 +110,7 @@ def persist_agent_run(
     """Appends an agent investigation run into card_gold.agent_runs."""
     client = get_bq_client()
     table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    resolved_run_number = _next_run_number(alert_id, fallback_run_number=run_number)
     now_ist = datetime.now(IST)
 
     query = f"""
@@ -124,7 +145,7 @@ def persist_agent_run(
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id),
-            bigquery.ScalarQueryParameter("run_number", "INT64", run_number),
+            bigquery.ScalarQueryParameter("run_number", "INT64", resolved_run_number),
             bigquery.ScalarQueryParameter("run_time", "TIMESTAMP", now_ist),
             bigquery.ScalarQueryParameter("recommendation", "STRING", dossier.recommendation if dossier else "FAILED"),
             bigquery.ScalarQueryParameter("confidence", "STRING", dossier.confidence if dossier else "UNAVAILABLE"),
