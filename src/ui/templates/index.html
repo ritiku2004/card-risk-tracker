@@ -553,6 +553,34 @@
           }
         });
 
+        // Any prefetch or standalone tools without a parent model turn (rendered first on top)
+        if (unassociatedTools.length) {
+          const miscDetails = element("details", null, "turn-card");
+          const miscSummary = element("summary");
+          miscSummary.append(
+            element("strong", "Prefetch & Standalone Operations"),
+            element("span", `${unassociatedTools.length} calls (0 direct model tokens)`, "turn-badge")
+          );
+          miscDetails.append(miscSummary);
+
+          const miscContent = element("div", null, "details-content");
+          unassociatedTools.forEach(tool => {
+            const toolDetails = element("details", null, "tool-subcard");
+            const toolSummary = element("summary");
+            toolSummary.append(
+              element("strong", `🛠️ ${valueOrUnavailable(tool.tool)}`),
+              element("span", ` · ${tool.status || "success"} (${duration(tool.duration_ms)})`, "muted")
+            );
+            toolDetails.append(toolSummary);
+            const toolBody = element("div", null, "details-content");
+            jsonDetails(toolBody, "Inspect Parameters & Output", { input: tool.input, output: tool.output });
+            toolDetails.append(toolBody);
+            miscContent.append(toolDetails);
+          });
+          miscDetails.append(miscContent);
+          turnsContainer.append(miscDetails);
+        }
+
         // Render each Turn as an accordion (collapsed by default)
         models.forEach((call, index) => {
           const turnDetails = element("details", null, "turn-card");
@@ -618,34 +646,6 @@
           turnDetails.append(content);
           turnsContainer.append(turnDetails);
         });
-
-        // Any prefetch or standalone tools without a parent model turn
-        if (unassociatedTools.length) {
-          const miscDetails = element("details", null, "turn-card");
-          const miscSummary = element("summary");
-          miscSummary.append(
-            element("strong", "Prefetch & Standalone Operations"),
-            element("span", `${unassociatedTools.length} calls (0 direct model tokens)`, "turn-badge")
-          );
-          miscDetails.append(miscSummary);
-
-          const miscContent = element("div", null, "details-content");
-          unassociatedTools.forEach(tool => {
-            const toolDetails = element("details", null, "tool-subcard");
-            const toolSummary = element("summary");
-            toolSummary.append(
-              element("strong", `🛠️ ${valueOrUnavailable(tool.tool)}`),
-              element("span", ` · ${tool.status || "success"} (${duration(tool.duration_ms)})`, "muted")
-            );
-            toolDetails.append(toolSummary);
-            const toolBody = element("div", null, "details-content");
-            jsonDetails(toolBody, "Inspect Parameters & Output", { input: tool.input, output: tool.output });
-            toolDetails.append(toolBody);
-            miscContent.append(toolDetails);
-          });
-          miscDetails.append(miscContent);
-          turnsContainer.append(miscDetails);
-        }
       }
 
       // Expand/Collapse all controls
