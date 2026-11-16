@@ -6,10 +6,16 @@ Follows Google ADK open-source architecture standards and Card_Risk_Requirement_
 """
 
 import os
+import asyncio
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
+from time import perf_counter
 from typing import Dict, Any, List, Tuple
+from uuid import uuid4
 from google.adk import Agent
+from google.adk.models import Gemini
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -18,6 +24,10 @@ from src.agents.prompts import SYSTEM_INSTRUCTION
 from src.agents.schemas import InvestigationDossier
 from src.agents.tools import ALL_TOOLS
 from src.core.retry_policy import is_retryable_error
+from .metrics import (
+    InvestigationMetrics, active_metrics, before_model, after_model, model_error,
+    before_tool, after_tool, tool_error, tool_response_failed,
+)
 
 logger = logging.getLogger("card_risk.agents.investigator")
 
@@ -30,11 +40,7 @@ except ImportError:
 
 def _tool_response_failed(response: Any) -> bool:
     """Recognize tool errors, including ADK-wrapped list results."""
-    if isinstance(response, dict):
-        return bool(response.get("error")) or _tool_response_failed(response.get("result"))
-    if isinstance(response, list):
-        return any(_tool_response_failed(item) for item in response)
-    return False
+    return tool_response_failed(response)
 
 
 def load_agent_config(config_path: str = "config/agent_config.yaml") -> Dict[str, Any]:
@@ -80,6 +86,12 @@ class ADKRiskInvestigationAgent:
             tools=ALL_TOOLS,
             generate_content_config=gen_cfg,
             output_schema=InvestigationDossier,
+            before_model_callback=before_model,
+            after_model_callback=after_model,
+            on_model_error_callback=model_error,
+            before_tool_callback=before_tool,
+            after_tool_callback=after_tool,
+            on_tool_error_callback=tool_error,
         )
 
         # 2. Initialize ADK Session Service and Runner
@@ -91,7 +103,52 @@ class ADKRiskInvestigationAgent:
             auto_create_session=True,
         )
 
-    def investigate(self, alert_id: str, log_cb: Any = None) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
+    def investigate(
+        self, alert_id: str, log_cb: Any = None, execution_metrics: InvestigationMetrics | None = None,
+    ) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
+        """Run an investigation synchronously with loop-scoped client cleanup."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self._investigate_with_cleanup(alert_id, log_cb, execution_metrics))
+
+        # Keep the synchronous API usable by callers already running an event loop  .
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(
+                lambda: asyncio.run(self._investigate_with_cleanup(alert_id, log_cb, execution_metrics))
+            ).result()
+
+    async def _investigate_with_cleanup(
+        self, alert_id: str, log_cb: Any = None, execution_metrics: InvestigationMetrics | None = None,
+    ) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
+        metrics = execution_metrics if execution_metrics is not None else InvestigationMetrics()
+        metrics.model_name = self.model_name
+        token = active_metrics.set(metrics)
+        agent_start = perf_counter()
+        try:
+            model = Gemini(model=self.model_name)
+            self.agent.model = model
+            with model.api_client as client:
+                async with client.aio:
+                    try:
+                        result = await self._investigate_async(alert_id, log_cb)
+                    finally:
+                        await self.runner.close()
+            if metrics.status == "running":
+                metrics.status = "completed"
+            return result
+        except BaseException as error:
+            metrics.finish("cancelled" if isinstance(error, asyncio.CancelledError) else "failed", error)
+            raise
+        finally:
+            metrics.agent_duration_ms = round((perf_counter() - agent_start) * 1000, 3)
+            if execution_metrics is None:
+                metrics.finish(metrics.status)
+            active_metrics.reset(token)
+
+    async def _investigate_async(
+        self, alert_id: str, log_cb: Any = None,
+    ) -> Tuple[InvestigationDossier, List[Dict[str, Any]]]:
         """
         Runs an end-to-end investigation for a single alert_id using the official Google ADK Runner.
         Captures every intermediate function call and function response Event for BigQuery audit logging.
@@ -108,7 +165,10 @@ class ADKRiskInvestigationAgent:
         if log_cb:
             log_cb(f"  [AGENT] {msg_start}")
 
-        tool_calls_history: List[Dict[str, Any]] = []
+        metrics = active_metrics.get()
+        if metrics is None:
+            raise RuntimeError("Investigation metrics context is not initialized.")
+        tool_calls_history = metrics.tool_calls
         failed_tools: set[str] = set()
         final_text = ""
 
@@ -117,11 +177,16 @@ class ADKRiskInvestigationAgent:
         from src.agents.prompts.playbooks import dynamic_playbook_registry
 
         alert_info = {}
+        prefetch_id = str(uuid4())
+        metrics.start_tool(prefetch_id, "get_alert", {"alert_id": alert_id}, source="prefetch")
         try:
             alert_info = get_alert(alert_id) or {}
         except Exception as e:
+            metrics.end_tool(prefetch_id, error=e)
             logger.warning(f"Initial get_alert lookup failed for {alert_id}: {e}")
             failed_tools.add("get_alert")
+        else:
+            metrics.end_tool(prefetch_id, result=alert_info)
         if _tool_response_failed(alert_info):
             logger.warning(f"Initial get_alert lookup returned an error for {alert_id}: {alert_info}")
             failed_tools.add("get_alert")
@@ -190,66 +255,63 @@ class ADKRiskInvestigationAgent:
         )
 
         # Execute using official ADK Runner event stream with exponential backoff on transient errors
-        import time
-
         max_investigation_retries = 3
-        events = None
         for attempt in range(1, max_investigation_retries + 1):
+            metrics.attempt = attempt
             try:
                 step = 0
-                events = self.runner.run(
+                async with aclosing(self.runner.run_async(
                     user_id="risk_analyst",
                     session_id=f"session_{alert_id}",
                     new_message=new_message,
-                )
-                for event in events:
-                    # 1. Capture Function Calls (Tool invocations)
-                    f_calls = event.get_function_calls()
-                    if f_calls:
-                        step += 1
-                        if step > self.max_tool_steps:
-                            cb_msg = f"Circuit breaker triggered: Exceeded max_tool_steps ({self.max_tool_steps}) on {alert_id}. Halting tool execution."
-                            logger.warning(cb_msg)
-                            if log_cb:
-                                log_cb(f"  [CIRCUIT_BREAKER] {cb_msg}")
-                            break
+                )) as events:
+                    async for event in events:
+                        # 1. Capture Function Calls (Tool invocations)
+                        f_calls = event.get_function_calls()
+                        if f_calls:
+                            step += 1
+                            if step > self.max_tool_steps:
+                                metrics.status = "incomplete"
+                                cb_msg = f"Circuit breaker triggered: Exceeded max_tool_steps ({self.max_tool_steps}) on {alert_id}. Halting tool execution."
+                                logger.warning(cb_msg)
+                                if log_cb:
+                                    log_cb(f"  [CIRCUIT_BREAKER] {cb_msg}")
+                                break
 
-                        for fc in f_calls:
-                            tool_name = fc.name
-                            tool_args = dict(fc.args) if fc.args else {}
-                            tool_calls_history.append({
-                                "step": step,
-                                "tool": tool_name,
-                                "input": tool_args,
-                            })
-                            log_msg = f"  -> Step {step}: Called tool '{tool_name}' with args {tool_args}"
-                            logger.info(log_msg)
-                            if log_cb:
-                                log_cb(f"  [TOOL] {log_msg}")
+                            for fc in f_calls:
+                                tool_name = fc.name
+                                tool_args = dict(fc.args) if fc.args else {}
+                                metrics.request_tool(
+                                    getattr(fc, "id", None) or str(uuid4()),
+                                    tool_name, tool_args, step=step,
+                                )
+                                log_msg = f"  -> Step {step}: Called tool '{tool_name}' with args {tool_args}"
+                                logger.info(log_msg)
+                                if log_cb:
+                                    log_cb(f"  [TOOL] {log_msg}")
 
-                    # 2. Capture Function Responses (Tool results returned to Gemini)
-                    f_resps = event.get_function_responses()
-                    for fr in f_resps or []:
-                        if _tool_response_failed(fr.response):
-                            failed_tools.add(fr.name)
-                            logger.warning(f"Tool '{fr.name}' returned an error for {alert_id}: {fr.response}")
-                    if f_resps and tool_calls_history:
-                        for idx, fr in enumerate(f_resps):
-                            target_idx = len(tool_calls_history) - len(f_resps) + idx
-                            if 0 <= target_idx < len(tool_calls_history):
-                                tool_calls_history[target_idx]["output"] = fr.response
+                        # 2. Capture Function Responses (Tool results returned to Gemini)
+                        f_resps = event.get_function_responses()
+                        for fr in f_resps or []:
+                            if _tool_response_failed(fr.response):
+                                failed_tools.add(fr.name)
+                                logger.warning(f"Tool '{fr.name}' returned an error for {alert_id}: {fr.response}")
+                        for fr in f_resps or []:
+                            if getattr(fr, "id", None):
+                                metrics.tool_response(fr.id, fr.response)
 
-                    # 3. Capture Final LLM Response Text
-                    if event.is_final_response():
-                        if event.message and event.message.parts:
-                            for part in event.message.parts:
-                                if hasattr(part, "text") and part.text:
-                                    final_text += part.text
+                        # 3. Capture Final LLM Response Text
+                        if event.is_final_response():
+                            if event.message and event.message.parts:
+                                for part in event.message.parts:
+                                    if hasattr(part, "text") and part.text:
+                                        final_text += part.text
 
                 # If execution completed cleanly or captured final response, exit retry loop
                 break
 
             except Exception as e:
+                metrics.attempt_failed(e)
                 if not is_retryable_error(e):
                     error_msg = f"Non-retryable investigation error on {alert_id}; not restarting: {e}"
                     logger.error(error_msg)
@@ -260,7 +322,7 @@ class ADKRiskInvestigationAgent:
                 if attempt == max_investigation_retries:
                     logger.error(f"Failed all {max_investigation_retries} attempts investigating alert {alert_id}: {e}")
                     raise
-                time.sleep(2 ** attempt)
+                await asyncio.sleep(2 ** attempt)
 
         # Parse and validate model final response into InvestigationDossier
         dossier = self._parse_json_response(final_text, alert_id)
@@ -275,10 +337,10 @@ class ADKRiskInvestigationAgent:
                 f"Tool failure cap: {confidence_cap}; {len(failed_tools)} distinct tool(s) failed: "
                 f"{', '.join(sorted(failed_tools))}."
             )
-        confidence_msg = f"Confidence for {alert_id}: {dossier.confidence}. {dossier.confidence_reason}"
-        logger.warning(confidence_msg)
-        if log_cb:
-            log_cb(f"  [GUARD] {confidence_msg}")
+            confidence_msg = f"Confidence for {alert_id}: {dossier.confidence}. {dossier.confidence_reason}"
+            logger.warning(confidence_msg)
+            if log_cb:
+                log_cb(f"  [GUARD] {confidence_msg}")
 
         # Deterministic Safety Invariant: Never CLEAR if red flags exist!
         if dossier.red_flags and dossier.recommendation == "CLEAR":

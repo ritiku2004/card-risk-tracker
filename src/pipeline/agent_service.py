@@ -29,7 +29,8 @@ class AgentInvestigationService:
         query = """
         SELECT a.alert_id
         FROM `card_gold.alerts` a
-        LEFT JOIN `card_gold.agent_runs` r ON a.alert_id = r.alert_id
+        LEFT JOIN `card_gold.agent_runs` r
+          ON a.alert_id = r.alert_id AND r.recommendation != 'FAILED'
         WHERE a.status = 'OPEN' AND r.alert_id IS NULL
         ORDER BY a.alert_id ASC
         """
@@ -100,7 +101,7 @@ class AgentInvestigationService:
           run_time,
           batch_id
         FROM `card_gold.agent_runs`
-        WHERE alert_id IN UNNEST(@alert_ids)
+        WHERE alert_id IN UNNEST(@alert_ids) AND recommendation != 'FAILED'
         QUALIFY ROW_NUMBER() OVER(PARTITION BY alert_id ORDER BY run_time DESC) = 1
         ORDER BY alert_id ASC
         """

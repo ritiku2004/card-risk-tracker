@@ -9,7 +9,7 @@ Conforms strictly to Card_Risk_Requirement_Doc_2.pdf with robust defensive excep
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
 from src.core.retry_policy import is_retryable_error
@@ -17,7 +17,7 @@ from src.core.retry_policy import is_retryable_error
 logger = logging.getLogger("card_risk.agents.tools.lead_tools")
 
 # In-memory session cache for repeated merchant history lookups
-_MERCHANT_SESSION_CACHE: Dict[tuple[str, str], Dict[str, Any]] = {}
+_MERCHANT_SESSION_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
 
 def clear_merchant_cache():
@@ -266,7 +266,7 @@ def get_repayments(
         FROM `card_gold.monthly_card_summary`
         WHERE customer_id = @customer_id
         ORDER BY month DESC
-        LIMIT 6;
+        LIMIT 6
         """
         summaries = client.execute_query(sum_query, parameters=params)
 

@@ -11,7 +11,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
 from google.cloud import bigquery
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from src.warehouse.bq_client import get_bq_client
 from src.pipeline.orchestrator import PipelineOrchestrator
 from src.pipeline.watermark_service import WatermarkService
+from src.agents.orchestration.runner import ensure_agent_runs_table
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.ui.app")
@@ -141,6 +142,7 @@ async def get_recent_alerts():
     LEFT JOIN (
       SELECT alert_id, recommendation, confidence, run_time
       FROM `card_gold.agent_runs`
+      WHERE recommendation != 'FAILED'
       QUALIFY ROW_NUMBER() OVER(PARTITION BY alert_id ORDER BY run_time DESC) = 1
     ) r ON a.alert_id = r.alert_id
     ORDER BY a.alert_id ASC
@@ -192,7 +194,7 @@ async def get_alert_detail(alert_id: str):
       TO_JSON_STRING(tool_calls) AS tool_calls_json,
       TO_JSON_STRING(output_json) AS output_json_str
     FROM `card_gold.agent_runs`
-    WHERE alert_id = @alert_id
+    WHERE alert_id = @alert_id AND recommendation != 'FAILED'
     ORDER BY run_time DESC
     LIMIT 1
     """
@@ -227,6 +229,95 @@ async def get_alert_detail(alert_id: str):
         alert_data["latest_run"] = None
 
     return JSONResponse(content=alert_data)
+
+
+_RUN_KEY_SQL = """COALESCE(run_id, CONCAT('legacy-', TO_HEX(SHA256(
+    CONCAT(alert_id, '|', CAST(run_time AS STRING), '|', CAST(run_number AS STRING))
+))))"""
+
+
+def _admin_json(value: Any, expected_type: type) -> Any:
+    if value is None:
+        return None
+    try:
+        decoded = json.loads(value)
+        if decoded is not None and not isinstance(decoded, expected_type):
+            raise ValueError("Unexpected execution metrics JSON shape")
+        return decoded
+    except (ValueError, TypeError):
+        logger.exception("Could not parse stored investigation metrics")
+        raise HTTPException(status_code=500, detail="Unable to read investigation metrics.")
+
+
+@app.get("/api/admin/investigations")
+def get_admin_investigations(
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    alert_id: str = Query("", max_length=128),
+):
+    """Lists every investigation run, including failed and historical runs."""
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    query = f"""
+    SELECT {_RUN_KEY_SQL} AS run_key, alert_id, run_number, recommendation, confidence,
+      COALESCE(run_status, 'not_recorded') AS run_status,
+      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      duration_ms,
+      TO_JSON_STRING(JSON_REMOVE(execution_metrics, '$.model_calls')) AS metrics_json
+    FROM `{table_id}`
+    WHERE @alert_id = '' OR STRPOS(LOWER(alert_id), LOWER(@alert_id)) > 0
+    ORDER BY run_time DESC, run_key DESC
+    LIMIT @limit OFFSET @offset
+    """
+    params = [
+        bigquery.ScalarQueryParameter("limit", "INT64", limit + 1),
+        bigquery.ScalarQueryParameter("offset", "INT64", offset),
+        bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id.strip()),
+    ]
+    try:
+        ensure_agent_runs_table()
+        rows = get_bq_client().execute_query(query, parameters=params)
+    except Exception:
+        logger.exception("Could not load Admin Panel investigations")
+        raise HTTPException(status_code=503, detail="Unable to load investigation metrics.")
+    runs = []
+    for row in rows[:limit]:
+        run = dict(row)
+        run["execution_metrics"] = _admin_json(run.pop("metrics_json", None), dict)
+        runs.append(run)
+    return {
+        "investigations": runs,
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
+
+
+@app.get("/api/admin/investigations/{run_key}")
+def get_admin_investigation(run_key: str):
+    """Returns per-model-request usage and per-tool timings for one run."""
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    query = f"""
+    SELECT {_RUN_KEY_SQL} AS run_key, alert_id, run_number, recommendation, confidence,
+      COALESCE(run_status, 'not_recorded') AS run_status,
+      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      duration_ms, TO_JSON_STRING(execution_metrics) AS metrics_json,
+      TO_JSON_STRING(tool_calls) AS tool_calls_json
+    FROM `{table_id}`
+    WHERE {_RUN_KEY_SQL} = @run_key
+    LIMIT 1
+    """
+    try:
+        ensure_agent_runs_table()
+        rows = get_bq_client().execute_query(
+            query, parameters=[bigquery.ScalarQueryParameter("run_key", "STRING", run_key)],
+        )
+    except Exception:
+        logger.exception("Could not load Admin Panel investigation %s", run_key)
+        raise HTTPException(status_code=503, detail="Unable to load investigation metrics.")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Investigation run not found.")
+    run = dict(rows[0])
+    run["execution_metrics"] = _admin_json(run.pop("metrics_json", None), dict)
+    run["tool_calls"] = _admin_json(run.pop("tool_calls_json", None), list)
+    return run
 
 
 @app.post("/api/alerts/{alert_id}/review")

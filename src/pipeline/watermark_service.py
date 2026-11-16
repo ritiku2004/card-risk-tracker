@@ -330,6 +330,7 @@ class WatermarkService:
             runs_rows = self.bq.execute_query("""
                 SELECT COUNT(DISTINCT alert_id) AS investigated_count
                 FROM `card_gold.agent_runs`
+                WHERE recommendation != 'FAILED'
             """)
             if runs_rows:
                 summary["agent_runs_count"] = int(runs_rows[0].get("investigated_count") or 0)

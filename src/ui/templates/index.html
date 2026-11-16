@@ -20,6 +20,22 @@
     .brand-title { display: block; font-size: 15px; font-weight: 750; line-height: 1.2; }
     .brand-subtitle { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
     .top-label { font-size: 12px; color: var(--muted); }
+    .navigation { display: flex; gap: 8px; }
+    .navigation a[aria-current="page"] { background: #e7f5ed; border-color: #9dcbb7; }
+    .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin: 18px 0; }
+    .metric { padding: 14px; background: #f5f8f5; border: 1px solid var(--line); border-radius: 9px; }
+    .metric strong { display: block; font-size: 22px; overflow-wrap: anywhere; }
+    .metric small { display: block; color: var(--muted); }
+    .admin-stack { display: grid; gap: 18px; }
+    .admin-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 20px; }
+    .admin-toolbar > div { flex: 1; min-width: 180px; }
+    .pagination { display: flex; align-items: center; justify-content: end; gap: 12px; padding: 15px 20px; }
+    button:disabled { opacity: .5; cursor: default; }
+    details { margin-top: 12px; }
+    summary { cursor: pointer; color: var(--green); font-weight: 650; }
+    pre { max-height: 350px; overflow: auto; padding: 12px; background: #f5f8f5; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+    .model-card + .model-card, .tool-card + .tool-card { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 20px; }
+    .run-id { overflow-wrap: anywhere; }
     main { max-width: 1220px; margin: 0 auto; padding: 38px 28px 76px; }
     .eyebrow { color: var(--green); font-size: 11px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 8px; }
     h1, h2, h3, p { margin-top: 0; }
@@ -86,7 +102,7 @@
     .side-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
     .footer { max-width: 1220px; margin: auto; padding: 0 28px 28px; color: #83928b; font-size: 12px; }
     @media (max-width: 750px) {
-      .topbar-inner { padding: 0 18px; }
+      .topbar-inner { padding: 12px 18px; height: auto; flex-wrap: wrap; }
       .top-label { display: none; }
       main { padding: 28px 18px 55px; }
       .page-intro { align-items: start; }
@@ -110,7 +126,7 @@
     }
     @media print {
       body { background: white; font-size: 11pt; }
-      .topbar, .footer, .back, .print-button, #library-view { display: none !important; }
+      .topbar, .footer, .back, .print-button, #library-view, #admin-view { display: none !important; }
       main { max-width: none; padding: 0; }
       .report-layout { display: block; }
       .panel { box-shadow: none; margin-bottom: 12px; break-inside: avoid; }
@@ -126,7 +142,10 @@
         <span class="brand-mark" aria-hidden="true">C</span>
         <span><span class="brand-title">Card Risk Tracker</span><span class="brand-subtitle">Investigation reports</span></span>
       </a>
-      <span class="top-label">AI-assisted insights &middot; Human-led decisions</span>
+      <nav class="navigation" aria-label="Main navigation">
+        <a id="reports-nav" class="button" href="#">Reports</a>
+        <a id="admin-nav" class="button" href="#admin">Admin Panel</a>
+      </nav>
     </div>
   </header>
 
@@ -155,6 +174,45 @@
           </table>
         </div>
       </div>
+    </section>
+
+    <section id="admin-view" aria-labelledby="admin-title" hidden>
+      <div class="page-intro">
+        <div><p class="eyebrow">Execution observability</p><h1 id="admin-title">Admin Panel</h1>
+          <p class="muted">Timing and provider-reported token usage for every investigation run.</p></div>
+      </div>
+      <div id="admin-library" class="panel">
+        <form id="admin-filter" class="admin-toolbar">
+          <div><label for="admin-search">Search alert ID</label><input id="admin-search" type="search" maxlength="128" placeholder="All investigation runs" autocomplete="off"></div>
+          <button class="button" type="submit">Search</button>
+          <button id="admin-refresh" class="button" type="button">Refresh metrics</button>
+        </form>
+        <div id="admin-state" class="state" role="status"></div>
+        <div id="admin-table-wrap" class="table-wrap" hidden>
+          <table aria-label="Investigation execution metrics">
+            <thead><tr><th>Alert / run</th><th>Recorded (IST)</th><th>Status</th><th>Total time</th><th>Input</th><th>Output</th><th>Reasoning</th><th>Cached input</th><th>Tool prompt</th><th>Total tokens</th><th>Details</th></tr></thead>
+            <tbody id="admin-rows"></tbody>
+          </table>
+        </div>
+        <div class="pagination"><button id="admin-prev" class="button" type="button" disabled>Previous</button><span id="admin-page" class="muted" aria-live="polite"></span><button id="admin-next" class="button" type="button" disabled>Next</button></div>
+      </div>
+      <div id="admin-detail" hidden>
+        <a class="back" href="#admin">Back to investigations</a>
+        <div id="admin-detail-state" class="panel state" role="status"></div>
+        <div id="admin-detail-content" class="admin-stack" hidden>
+          <section class="panel section">
+            <p class="section-kicker">Investigation execution</p><h2 id="admin-run-title"></h2>
+            <p id="admin-run-meta" class="muted run-id"></p>
+            <p id="admin-run-status"></p><p id="admin-run-error"></p>
+            <div id="admin-summary" class="metric-grid"></div>
+            <div class="notice">Tool execution does not directly consume LLM tokens. Token usage belongs to a model request and may be shared by multiple tool calls. Cached tokens are a subset of input tokens; categories must not be added together. Totals use the provider's reported total. SDK-internal retries without usage metadata cannot be accounted for.</div>
+            <p id="admin-usage-note" class="side-note"></p>
+          </section>
+          <section class="panel section"><p class="section-kicker">Provider usage</p><h2>Model requests</h2><div id="admin-models"></div></section>
+          <section class="panel section"><p class="section-kicker">Individual execution timing</p><h2>Tool call trace</h2><div id="admin-tools"></div></section>
+        </div>
+      </div>
+      <p class="side-note">Missing historical metrics are shown as Not recorded. * indicates a partial token subtotal. This panel uses the dashboard's existing access controls.</p>
     </section>
 
     <section id="report-view" aria-labelledby="report-title" hidden>
@@ -217,6 +275,187 @@
     let alerts = [];
     let libraryLoaded = false;
     let detailRequest = 0;
+    let adminRequest = 0;
+    let adminOffset = 0;
+    let adminNextOffset = null;
+    let adminFilter = "";
+    const adminPageSize = 25;
+    const tokenMetrics = [
+      ["input_tokens", "Input tokens", "prompt_token_count"],
+      ["output_tokens", "Output tokens", "candidates_token_count"],
+      ["reasoning_tokens", "Reasoning tokens", "thoughts_token_count"],
+      ["cached_input_tokens", "Cached input tokens", "cached_content_token_count"],
+      ["tool_prompt_tokens", "Tool prompt tokens", "tool_use_prompt_token_count"],
+      ["cache_creation_input_tokens", "Cache write tokens", null],
+      ["total_tokens", "Total tokens", "total_token_count"]
+    ];
+
+    function metricValue(value) {
+      return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-IN") : "Not recorded";
+    }
+
+    function duration(value) {
+      return typeof value === "number" && Number.isFinite(value) ? `${(value / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 })} s` : "Not recorded";
+    }
+
+    function tokenValue(metrics, key) {
+      const value = metrics && metrics.token_totals ? metrics.token_totals[key] : null;
+      const count = metrics && metrics.token_reporting ? metrics.token_reporting[key] : null;
+      const partial = typeof value === "number" && (typeof count !== "number" || count < metrics.model_call_count);
+      return metricValue(value) + (partial ? " *" : "");
+    }
+
+    function metricCard(container, label, value, note = "") {
+      const card = element("div", null, "metric");
+      card.append(element("span", label), element("strong", value));
+      if (note) card.append(element("small", note));
+      container.append(card);
+    }
+
+    function jsonDetails(container, title, data) {
+      const details = element("details");
+      details.append(element("summary", title), element("pre", JSON.stringify(data, null, 2)));
+      container.append(details);
+    }
+
+    async function loadAdmin(offset = 0) {
+      const requestId = ++adminRequest;
+      adminOffset = offset;
+      adminNextOffset = null;
+      $("admin-library").hidden = false;
+      $("admin-detail").hidden = true;
+      $("admin-table-wrap").hidden = true;
+      $("admin-prev").disabled = true;
+      $("admin-next").disabled = true;
+      $("admin-page").textContent = "";
+      setState($("admin-state"), "Loading investigation metrics", "Please wait a moment.");
+      try {
+        const data = await fetchJson(`/api/admin/investigations?limit=${adminPageSize}&offset=${offset}&alert_id=${encodeURIComponent(adminFilter)}`);
+        if (requestId !== adminRequest) return;
+        if (!Array.isArray(data.investigations)) throw new Error("Invalid metrics list");
+        const rows = $("admin-rows");
+        rows.replaceChildren();
+        adminNextOffset = data.next_offset;
+        $("admin-prev").disabled = offset === 0;
+        $("admin-next").disabled = adminNextOffset === null;
+        $("admin-page").textContent = `Page ${Math.floor(offset / adminPageSize) + 1}`;
+        if (!data.investigations.length) {
+          setState($("admin-state"), "No investigation runs found", "Try another alert ID or run an investigation.");
+          return;
+        }
+        for (const run of data.investigations) {
+          const metrics = run.execution_metrics;
+          const row = element("tr");
+          const values = [
+            `${valueOrUnavailable(run.alert_id)} / ${valueOrUnavailable(run.run_number)}`,
+            valueOrUnavailable(run.run_time_ist),
+            run.run_status === "not_recorded" ? "Not recorded" : valueOrUnavailable(run.run_status),
+            duration(run.duration_ms),
+            ...["input_tokens", "output_tokens", "reasoning_tokens", "cached_input_tokens", "tool_prompt_tokens", "total_tokens"].map(key => tokenValue(metrics, key))
+          ];
+          const labels = ["Alert / run", "Recorded (IST)", "Status", "Total time", "Input", "Output", "Reasoning", "Cached input", "Tool prompt", "Total tokens"];
+          values.forEach((value, index) => {
+            const cell = element("td", value);
+            cell.dataset.label = labels[index];
+            row.append(cell);
+          });
+          const cell = element("td");
+          cell.dataset.label = "Details";
+          const link = element("a", "View metrics", "link-button");
+          link.href = `#admin/${encodeURIComponent(run.run_key)}`;
+          cell.append(link);
+          row.append(cell);
+          rows.append(row);
+        }
+        $("admin-state").hidden = true;
+        $("admin-table-wrap").hidden = false;
+      } catch (error) {
+        if (requestId !== adminRequest) return;
+        setState($("admin-state"), "Unable to load metrics", "Check your connection and warehouse access, then try again.", true, () => loadAdmin(offset));
+      }
+    }
+
+    function renderAdminRun(run) {
+      const metrics = run.execution_metrics;
+      $("admin-run-title").textContent = `${valueOrUnavailable(run.alert_id)} / Run ${valueOrUnavailable(run.run_number)}`;
+      $("admin-run-meta").textContent = `${valueOrUnavailable(run.run_time_ist)} | Run ID: ${run.run_key}`;
+      $("admin-run-status").textContent = `Status: ${run.run_status === "not_recorded" ? "Not recorded" : valueOrUnavailable(run.run_status)}`;
+      $("admin-run-error").textContent = metrics && metrics.error ? `Error: ${metrics.error}` : "";
+      const summary = $("admin-summary");
+      summary.replaceChildren();
+      metricCard(summary, "Investigation time", duration(run.duration_ms), "Includes cleanup, retries, backoff and citation verification; excludes persistence.");
+      metricCard(summary, "Agent time", duration(metrics && metrics.agent_duration_ms));
+      for (const [key, label] of tokenMetrics) {
+        const count = metrics && metrics.token_reporting ? metrics.token_reporting[key] : null;
+        metricCard(summary, label, tokenValue(metrics, key), metrics ? `${metricValue(count)} / ${metricValue(metrics.model_call_count)} requests reported` : "");
+      }
+      for (const [key, label] of [["model_call_count", "Model requests"], ["tool_call_count", "Executed tools"], ["attempt_count", "Attempts"], ["retry_count", "Retries"]]) {
+        metricCard(summary, label, metricValue(metrics && metrics[key]));
+      }
+      $("admin-usage-note").textContent = !metrics ? "Metrics were not recorded for this historical run." :
+        metrics.usage_complete ? "Provider totals were recorded for all observed model requests. Individual categories may be unavailable; see reporting counts. Start: " + valueOrUnavailable(metrics.started_at) + " | End: " + valueOrUnavailable(metrics.ended_at) :
+        "Usage is incomplete. Reported counts are observed subtotals, not a complete billing total; failed requests or SDK-internal retries may have unreported usage. Start: " + valueOrUnavailable(metrics.started_at) + " | End: " + valueOrUnavailable(metrics.ended_at);
+      const models = metrics && Array.isArray(metrics.model_calls) ? metrics.model_calls : [];
+      const modelContainer = $("admin-models");
+      modelContainer.replaceChildren();
+      if (!models.length) modelContainer.append(element("p", "No model-request metrics recorded.", "muted"));
+      for (const [index, call] of models.entries()) {
+        const card = element("div", null, "model-card");
+        card.id = `model-${call.model_call_id}`;
+        card.append(element("h3", `Request ${index + 1}: ${valueOrUnavailable(call.model)}`));
+        card.append(element("p", `${call.model_call_id} | Attempt ${call.attempt} | ${call.status} | ${duration(call.duration_ms)}`, "side-note run-id"));
+        card.append(element("p", `${valueOrUnavailable(call.started_at)} to ${valueOrUnavailable(call.ended_at)}`, "side-note"));
+        if (call.error) card.append(element("p", `Error: ${call.error}`));
+        const grid = element("div", null, "metric-grid");
+        for (const [key, label, providerKey] of tokenMetrics) {
+          const value = providerKey ? call.usage && call.usage[providerKey] : call[key];
+          metricCard(grid, label, metricValue(value));
+        }
+        card.append(grid);
+        jsonDetails(card, "Raw provider usage and modality breakdowns", call.usage);
+        modelContainer.append(card);
+      }
+      const tools = $("admin-tools");
+      tools.replaceChildren();
+      if (!Array.isArray(run.tool_calls) || !run.tool_calls.length) tools.append(element("p", "No tool trace recorded.", "muted"));
+      for (const tool of Array.isArray(run.tool_calls) ? run.tool_calls : []) {
+        const card = element("div", null, "tool-card");
+        card.append(element("h3", valueOrUnavailable(tool.tool)));
+        card.append(element("p", `Call: ${valueOrUnavailable(tool.tool_call_id)} | Attempt ${valueOrUnavailable(tool.attempt)} | ${tool.status || "Not recorded"} | ${duration(tool.duration_ms)}`, "side-note run-id"));
+        card.append(element("p", `Start: ${tool.started_at || "Not recorded"} | End: ${tool.ended_at || "Not recorded"}`, "side-note"));
+        if (tool.error) card.append(element("p", `Error: ${tool.error}`));
+        const model = models.find(call => call.model_call_id === tool.model_call_id);
+        card.append(element("p", tool.source === "prefetch" ? "Prefetch lookup. Direct model tokens: 0." : "Direct model tokens: 0. Generating request usage is shared; it is not a per-tool charge.", "side-note"));
+        if (model) {
+          const button = element("button", `Model request ${models.indexOf(model) + 1}: ${metricValue(model.usage && model.usage.total_token_count)} total tokens (shared)`, "link-button");
+          button.type = "button";
+          button.addEventListener("click", () => $(`model-${model.model_call_id}`).scrollIntoView({ behavior: "smooth", block: "start" }));
+          card.append(button);
+        } else if (tool.source !== "prefetch") {
+          card.append(element("p", "Associated model request: Not recorded", "side-note"));
+        }
+        jsonDetails(card, "Tool arguments and result", { input: tool.input, output: tool.output });
+        tools.append(card);
+      }
+    }
+
+    async function showAdminRun(runKey) {
+      const requestId = ++adminRequest;
+      $("admin-library").hidden = true;
+      $("admin-detail").hidden = false;
+      $("admin-detail-content").hidden = true;
+      setState($("admin-detail-state"), "Loading investigation metrics", "Please wait a moment.");
+      try {
+        const run = await fetchJson(`/api/admin/investigations/${encodeURIComponent(runKey)}`);
+        if (requestId !== adminRequest) return;
+        renderAdminRun(run);
+        $("admin-detail-state").hidden = true;
+        $("admin-detail-content").hidden = false;
+      } catch (error) {
+        if (requestId !== adminRequest) return;
+        setState($("admin-detail-state"), "Unable to load this investigation", "Metrics may be unavailable or unreadable. Please try again.", true, () => showAdminRun(runKey));
+      }
+    }
 
     function element(tag, text, className) {
       const node = document.createElement(tag);
@@ -411,6 +650,31 @@
     }
 
     function navigate() {
+      const isAdmin = location.hash === "#admin" || location.hash.startsWith("#admin/");
+      $("admin-view").hidden = !isAdmin;
+      $("admin-nav").toggleAttribute("aria-current", isAdmin);
+      $("reports-nav").toggleAttribute("aria-current", !isAdmin);
+      if (isAdmin) {
+        $("admin-nav").setAttribute("aria-current", "page");
+        detailRequest++;
+        $("library-view").hidden = true;
+        $("report-view").hidden = true;
+        if (location.hash === "#admin") {
+          loadAdmin(adminOffset);
+        } else {
+          try {
+            showAdminRun(decodeURIComponent(location.hash.slice("#admin/".length)));
+          } catch (error) {
+            adminRequest++;
+            $("admin-library").hidden = false;
+            $("admin-detail").hidden = true;
+            setState($("admin-state"), "Invalid investigation link", "Return to the Admin Panel and select an investigation.", true);
+          }
+        }
+        return;
+      }
+      adminRequest++;
+      $("reports-nav").setAttribute("aria-current", "page");
       const prefix = "#report/";
       if (location.hash.startsWith(prefix)) {
         try {
@@ -436,6 +700,16 @@
     $("recommendation-filter").addEventListener("change", renderLibrary);
     $("confidence-filter").addEventListener("change", renderLibrary);
     $("print").addEventListener("click", () => window.print());
+    $("admin-filter").addEventListener("submit", event => {
+      event.preventDefault();
+      adminFilter = $("admin-search").value.trim();
+      loadAdmin(0);
+    });
+    $("admin-refresh").addEventListener("click", () => loadAdmin(adminOffset));
+    $("admin-prev").addEventListener("click", () => loadAdmin(Math.max(0, adminOffset - adminPageSize)));
+    $("admin-next").addEventListener("click", () => {
+      if (adminNextOffset !== null) loadAdmin(adminNextOffset);
+    });
     window.addEventListener("hashchange", navigate);
     navigate();
   </script>

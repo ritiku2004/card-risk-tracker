@@ -11,31 +11,17 @@ Executes the mandatory Week 2-3 acceptance milestone:
 import os
 import sys
 import json
-import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any
+from uuid import uuid4
 from google.cloud import bigquery
-
-# Suppress harmless asyncio background cleanup error on closed loops
-def _asyncio_exception_handler(loop, context):
-    exception = context.get("exception")
-    if isinstance(exception, RuntimeError) and "Event loop is closed" in str(exception):
-        return
-    if hasattr(loop, "default_exception_handler"):
-        loop.default_exception_handler(context)
-
-try:
-    loop = asyncio.get_running_loop()
-    loop.set_exception_handler(_asyncio_exception_handler)
-except RuntimeError:
-    pass
-
 
 from src.warehouse.bq_client import get_bq_client
 from src.agents.investigator import ADKRiskInvestigationAgent
 from src.agents.schemas import InvestigationDossier
 from src.agents.validation import CitationVerifier
+from src.agents.investigator.metrics import InvestigationMetrics
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.agents.runner")
@@ -61,11 +47,15 @@ def ensure_agent_runs_table():
       alert_id STRING NOT NULL OPTIONS(description = 'The investigated alert tracking ID (ALT-YYYYMM-XXX)'),
       run_number INT64 NOT NULL OPTIONS(description = 'Iteration index of the investigation (1, 2, or 3)'),
       run_time TIMESTAMP NOT NULL OPTIONS(description = 'Execution timestamp in IST (Asia/Kolkata)'),
-      recommendation STRING NOT NULL OPTIONS(description = 'Final verdict: ESCALATE, CLEAR, or VERIFY'),
-      confidence STRING NOT NULL OPTIONS(description = 'Assigned confidence: HIGH, MEDIUM, or LOW'),
+      recommendation STRING NOT NULL OPTIONS(description = 'ESCALATE, CLEAR, VERIFY, or FAILED when no dossier was produced'),
+      confidence STRING NOT NULL OPTIONS(description = 'HIGH, MEDIUM, LOW, or UNAVAILABLE for failed runs'),
       tool_calls JSON OPTIONS(description = 'Step-by-step trace of tool names, arguments, and returned results'),
-      output_json JSON NOT NULL OPTIONS(description = 'Final validated InvestigationDossier JSON payload'),
-      batch_id STRING OPTIONS(description = 'Unified batch identifier')
+      output_json JSON NOT NULL OPTIONS(description = 'Validated dossier, or JSON null for failed runs'),
+      batch_id STRING OPTIONS(description = 'Unified batch identifier'),
+      run_id STRING,
+      run_status STRING,
+      duration_ms FLOAT64,
+      execution_metrics JSON
     )
     PARTITION BY DATE(run_time)
     CLUSTER BY alert_id;
@@ -74,6 +64,17 @@ def ensure_agent_runs_table():
         client.client.query(ddl).result()
     else:
         client.execute_query(ddl)
+    migration = f"""
+    ALTER TABLE `{table_id}`
+      ADD COLUMN IF NOT EXISTS run_id STRING,
+      ADD COLUMN IF NOT EXISTS run_status STRING,
+      ADD COLUMN IF NOT EXISTS duration_ms FLOAT64,
+      ADD COLUMN IF NOT EXISTS execution_metrics JSON
+    """
+    if client.client:
+        client.client.query(migration).result()
+    else:
+        client.execute_query(migration)
     _AGENT_RUNS_TABLE_INITIALIZED = True
     logger.info(f"Verified BigQuery table: {table_id}")
 
@@ -81,9 +82,10 @@ def ensure_agent_runs_table():
 def persist_agent_run(
     alert_id: str,
     run_number: int,
-    dossier: InvestigationDossier,
+    dossier: InvestigationDossier | None,
     tool_calls: List[Dict[str, Any]],
     batch_id: str = None,
+    execution_metrics: InvestigationMetrics | None = None,
 ):
     """Appends an agent investigation run into card_gold.agent_runs."""
     client = get_bq_client()
@@ -99,7 +101,11 @@ def persist_agent_run(
       confidence,
       tool_calls,
       output_json,
-      batch_id
+      batch_id,
+      run_id,
+      run_status,
+      duration_ms,
+      execution_metrics
     ) VALUES (
       @alert_id,
       @run_number,
@@ -108,7 +114,11 @@ def persist_agent_run(
       @confidence,
       PARSE_JSON(@tool_calls),
       PARSE_JSON(@output_json),
-      @batch_id
+      @batch_id,
+      @run_id,
+      @run_status,
+      @duration_ms,
+      PARSE_JSON(@execution_metrics)
     )
     """
     job_config = bigquery.QueryJobConfig(
@@ -116,11 +126,18 @@ def persist_agent_run(
             bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id),
             bigquery.ScalarQueryParameter("run_number", "INT64", run_number),
             bigquery.ScalarQueryParameter("run_time", "TIMESTAMP", now_ist),
-            bigquery.ScalarQueryParameter("recommendation", "STRING", dossier.recommendation),
-            bigquery.ScalarQueryParameter("confidence", "STRING", dossier.confidence),
+            bigquery.ScalarQueryParameter("recommendation", "STRING", dossier.recommendation if dossier else "FAILED"),
+            bigquery.ScalarQueryParameter("confidence", "STRING", dossier.confidence if dossier else "UNAVAILABLE"),
             bigquery.ScalarQueryParameter("tool_calls", "STRING", json.dumps(tool_calls)),
-            bigquery.ScalarQueryParameter("output_json", "STRING", dossier.model_dump_json()),
+            bigquery.ScalarQueryParameter("output_json", "STRING", dossier.model_dump_json() if dossier else "null"),
             bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id or "AGENT_RUN"),
+            bigquery.ScalarQueryParameter("run_id", "STRING", execution_metrics.run_id if execution_metrics else str(uuid4())),
+            bigquery.ScalarQueryParameter("run_status", "STRING", execution_metrics.status if execution_metrics else "completed"),
+            bigquery.ScalarQueryParameter("duration_ms", "FLOAT64", execution_metrics.duration_ms if execution_metrics else None),
+            bigquery.ScalarQueryParameter(
+                "execution_metrics", "STRING",
+                json.dumps(execution_metrics.to_dict()) if execution_metrics else "null",
+            ),
         ]
     )
     if client.client:
@@ -135,6 +152,7 @@ def fetch_all_alerts() -> List[str]:
     query = "SELECT alert_id FROM `card_gold.alerts` ORDER BY alert_id ASC"
     rows = client.execute_query(query)
     return [r["alert_id"] for r in rows]
+
 
 def _verify_dossier_confidence(
     verifier: CitationVerifier,
@@ -156,6 +174,29 @@ def _verify_dossier_confidence(
         if log_cb:
             log_cb(f"  [GUARD] {message}")
 
+
+def _investigate_and_persist(
+    agent: ADKRiskInvestigationAgent, verifier: CitationVerifier,
+    alert_id: str, run_number: int, log_cb: Any,
+) -> InvestigationDossier:
+    metrics = InvestigationMetrics()
+    try:
+        dossier, tool_calls = agent.investigate(
+            alert_id, log_cb=log_cb, execution_metrics=metrics,
+        )
+        _verify_dossier_confidence(verifier, dossier, alert_id, log_cb)
+    except BaseException as error:
+        metrics.finish("cancelled" if metrics.status == "cancelled" else "failed", error)
+        try:
+            persist_agent_run(
+                alert_id, run_number, None, metrics.tool_calls, execution_metrics=metrics,
+            )
+        except Exception:
+            logger.exception("Could not persist failed investigation metrics for %s", alert_id)
+        raise
+    metrics.finish(metrics.status if metrics.status != "running" else "completed")
+    persist_agent_run(alert_id, run_number, dossier, tool_calls, execution_metrics=metrics)
+    return dossier
 
 
 def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, log_cb: Any = None):
@@ -199,9 +240,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
 
             def _investigate_worker(aid: str):
                 local_agent = ADKRiskInvestigationAgent()
-                dossier, tool_calls = local_agent.investigate(aid, log_cb=log_cb)
-                _verify_dossier_confidence(verifier, dossier, aid, log_cb)
-                persist_agent_run(aid, run_idx, dossier, tool_calls)
+                dossier = _investigate_and_persist(local_agent, verifier, aid, run_idx, log_cb)
                 return aid, dossier.recommendation, dossier.confidence
 
             with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -215,20 +254,16 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
                         logger.info(f"Result for {res_aid}: {rec} (Confidence: {conf})")
                     except Exception as exc:
                         logger.error(f"Worker failed on alert {aid}: {exc}")
-                        batch_results[aid] = "ESCALATE"
+                        batch_results[aid] = "FAILED"
 
             # Maintain deterministic ordering in run_history
             for aid in alerts:
-                rec_val = batch_results.get(aid, "ESCALATE")
+                rec_val = batch_results.get(aid, "FAILED")
                 run_history[aid].append(rec_val)
         else:
             # Sequential execution fallback
             for alert_id in alerts:
-                dossier, tool_calls = agent.investigate(alert_id, log_cb=log_cb)
-
-                _verify_dossier_confidence(verifier, dossier, alert_id, log_cb)
-
-                persist_agent_run(alert_id, run_idx, dossier, tool_calls)
+                dossier = _investigate_and_persist(agent, verifier, alert_id, run_idx, log_cb)
                 run_history[alert_id].append(dossier.recommendation)
                 logger.info(f"Result for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence})")
 
@@ -236,13 +271,15 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
     logger.info("\n=================== DETERMINISTIC CONSISTENCY REPORT ===================")
     all_consistent = True
     for alert_id, outcomes in run_history.items():
-        is_consistent = len(set(outcomes)) == 1
+        is_consistent = len(set(outcomes)) == 1 and "FAILED" not in outcomes
         status = "PASSED (Identical)" if is_consistent else "FAILED (Inconsistent)"
         logger.info(f"Alert {alert_id}: Outcomes = {outcomes} -> {status}")
         if not is_consistent:
             all_consistent = False
 
     logger.info(f"Overall Consistency Invariant: {'PASSED' if all_consistent else 'FAILED'}")
+    if any("FAILED" in outcomes for outcomes in run_history.values()):
+        raise RuntimeError("One or more investigations failed; see Admin Panel execution metrics.")
 
 
 if __name__ == "__main__":

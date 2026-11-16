@@ -1,9 +1,11 @@
 """Retry classification shared by investigation orchestration and tool results."""
+
 import httpx
 from google.api_core.exceptions import GoogleAPICallError
 from google.genai.errors import APIError
 
 from .warehouse import TRANSIENT_BQ_EXCEPTIONS
+
 
 def is_retryable_error(error: Exception) -> bool:
     """Retry known temporary failures, never permanent or unclassified errors."""
