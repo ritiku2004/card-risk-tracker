@@ -10,11 +10,13 @@
 
 set -euo pipefail
 
+export TZ="Asia/Kolkata"
+
 echo "=================================================================="
 echo " Starting AI Card Risk Investigation Agent (Google ADK Runner)"
 echo " Environment: ${ENVIRONMENT:-production}"
 echo " Timezone: Asia/Kolkata (IST)"
-echo " Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+echo " Timestamp: $(date '+%Y-%m-%d %H:%M:%S IST')"
 echo "=================================================================="
 
 # Ensure PYTHONPATH includes project root
