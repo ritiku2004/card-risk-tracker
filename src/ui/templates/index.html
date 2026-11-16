@@ -810,7 +810,7 @@
         const record = item && typeof item === "object" ? item : {};
         const box = element("div", null, "evidence-item");
         box.append(element("p", valueOrUnavailable(record.fact)));
-        box.append(element("div", `Source: ${valueOrUnavailable(record.source)} · Record: ${valueOrUnavailable(record.record_id)}`, "evidence-meta"));
+        box.append(element("div", `Source: ${valueOrUnavailable(record.source)} · Record_ID: ${valueOrUnavailable(record.record_id)}`, "evidence-meta"));
         container.append(box);
       }
     }
