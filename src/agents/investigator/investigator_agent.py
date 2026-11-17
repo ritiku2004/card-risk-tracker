@@ -172,9 +172,33 @@ class ADKRiskInvestigationAgent:
         failed_tools: set[str] = set()
         final_text = ""
 
+        # Optimization: Pre-fetch alert details if available to reduce 1 full LLM roundtrip
+        from src.agents.tools.alert_tools import get_alert
         from src.agents.prompts.playbooks import dynamic_playbook_registry
 
-        active_playbook = dynamic_playbook_registry.get_playbook("ALL")
+        alert_info = {}
+        prefetch_id = str(uuid4())
+        metrics.start_tool(prefetch_id, "get_alert", {"alert_id": alert_id}, source="prefetch")
+        try:
+            alert_info = get_alert(alert_id) or {}
+        except Exception as e:
+            metrics.end_tool(prefetch_id, error=e)
+            logger.warning(f"Initial get_alert lookup failed for {alert_id}: {e}")
+            failed_tools.add("get_alert")
+        else:
+            metrics.end_tool(prefetch_id, result=alert_info)
+        if _tool_response_failed(alert_info):
+            logger.warning(f"Initial get_alert lookup returned an error for {alert_id}: {alert_info}")
+            failed_tools.add("get_alert")
+
+        cid = alert_info.get("customer_id")
+        rid = alert_info.get("rule_id")
+        adate = alert_info.get("alert_date")
+        t_ids = alert_info.get("triggering_ids")
+        obs_val = alert_info.get("observed_value")
+        thresh_val = alert_info.get("threshold_value")
+
+        active_playbook = dynamic_playbook_registry.get_playbook(rid or "ALL")
 
         pk_instructions = (
             "\n=== MANDATORY CITATION PRIMARY KEYS ===\n"
@@ -189,22 +213,41 @@ class ADKRiskInvestigationAgent:
             "- card_gold.alerts              -> alert_id (e.g. 'ALT-...')\n"
         )
 
-        prompt_text = (
-            f"You are investigating alert_id '{alert_id}'.\n"
-            f"{pk_instructions}\n"
-            f"Execution Steps:\n"
-            f"1. Call get_alert('{alert_id}') to discover customer_id, rule_id (R1/R2/R3/R4), breach date, and triggering IDs.\n"
-            f"2. Call get_customer(customer_id) and get_transactions(customer_id).\n"
-            f"3. Follow the specific mandatory lead for this rule:\n"
-            f"   - If R1 (Spend Spike): Lead B get_account_events, Lead A get_merchant, get_notes.\n"
-            f"   - If R2 (Two Cities): Lead C get_common_point, travel transactions, get_notes.\n"
-            f"   - If R3 (Repeat Disputes): Lead A get_merchant, Lead B get_account_events, past disputes, get_notes.\n"
-            f"   - If R4 (Overpayment): Lead D get_repayments (who paid, cash vs transfer), get_notes.\n"
-            f"4. Apply the rule playbook to determine recommendation: ESCALATE (any red flag), CLEAR (legitimate proof in records), or VERIFY.\n"
-            f"5. Output ONLY the final JSON object conforming to the InvestigationDossier schema with 100% cited evidence.\n\n"
-            f"=== ACTIVE DYNAMIC PLAYBOOK ===\n"
-            f"{active_playbook}\n"
-        )
+        if cid and rid and not alert_info.get("error"):
+            prompt_text = (
+                f"You are investigating alert_id '{alert_id}'.\n"
+                f"Initial Alert Facts (from card_gold.alerts):\n"
+                f"- Customer ID: {cid}\n"
+                f"- Rule Breached: {rid}\n"
+                f"- Alert Date: {adate}\n"
+                f"- Observed Value: {obs_val} (Threshold: {thresh_val})\n"
+                f"- Triggering IDs: {t_ids}\n\n"
+                f"=== ACTIVE DYNAMIC PLAYBOOK ({rid}) ===\n"
+                f"{active_playbook}\n"
+                f"{pk_instructions}\n"
+                f"=== HIGH-SPEED PROTOCOL (PARALLEL RETRIEVAL) ===\n"
+                f"In your first turn, emit parallel calls simultaneously for:\n"
+                f"1. get_customer('{cid}') and get_transactions('{cid}')\n"
+                f"2. The mandatory lead for {rid} (Lead B get_account_events for R1, Lead C get_common_point for R2, Lead A get_merchant for R3, Lead D get_repayments for R4)\n"
+                f"3. get_notes('{cid}')\n\n"
+                f"In Turn 2, apply the playbook: ESCALATE (if any red flag exists), CLEAR (if verified legitimate proof in records), or VERIFY.\n"
+                f"Output ONLY the final JSON conforming to InvestigationDossier schema with 100% cited evidence."
+            )
+        else:
+            prompt_text = (
+                f"You are investigating alert_id '{alert_id}'.\n"
+                f"{pk_instructions}\n"
+                f"Execution Steps:\n"
+                f"1. Call get_alert('{alert_id}') to discover customer_id, rule_id (R1/R2/R3/R4), breach date, and triggering IDs.\n"
+                f"2. Call get_customer(customer_id) and get_transactions(customer_id).\n"
+                f"3. Follow the specific mandatory lead for this rule:\n"
+                f"   - If R1 (Spend Spike): Lead B get_account_events, Lead A get_merchant, get_notes.\n"
+                f"   - If R2 (Two Cities): Lead C get_common_point, travel transactions, get_notes.\n"
+                f"   - If R3 (Repeat Disputes): Lead A get_merchant, Lead B get_account_events, past disputes, get_notes.\n"
+                f"   - If R4 (Overpayment): Lead D get_repayments (who paid, cash vs transfer), get_notes.\n"
+                f"4. Apply the rule playbook to determine recommendation: ESCALATE (any red flag), CLEAR (legitimate proof in records), or VERIFY.\n"
+                f"5. Output ONLY the final JSON object conforming to the InvestigationDossier schema with 100% cited evidence."
+            )
 
         new_message = types.Content(
             role="user",
