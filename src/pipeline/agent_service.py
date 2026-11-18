@@ -8,6 +8,7 @@ citation guard verification, and execution trace logging into card_gold.agent_ru
 import os
 import logging
 from typing import Dict, Any, List, Optional
+from uuid import uuid4
 from google.cloud import bigquery
 from src.warehouse.bq_client import get_bq_client
 from src.agents.orchestration.runner import run_batch_investigations, ensure_agent_runs_table
@@ -50,6 +51,7 @@ class AgentInvestigationService:
         single_alert_id: Optional[str] = None,
         only_pending: bool = True,
         log_cb: Optional[Any] = None,
+        batch_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes investigations. If only_pending=True, restricts execution to alerts
@@ -75,6 +77,7 @@ class AgentInvestigationService:
                 "alerts": [],
             }
 
+        resolved_batch_id = batch_id or f"AGENT_{uuid4()}"
         logger.info(f"Triggering AI Agent investigation for {len(target_alerts)} alert(s)...")
         if log_cb:
             log_cb(f"Starting autonomous investigations for {len(target_alerts)} alert(s) using Gemini 2.5 Flash...")
@@ -83,7 +86,12 @@ class AgentInvestigationService:
         for idx, alert_id in enumerate(target_alerts, 1):
             if log_cb:
                 log_cb(f"[{idx}/{len(target_alerts)}] Investigating Alert: {alert_id} ...")
-            run_batch_investigations(iterations=iterations, single_alert_id=alert_id, log_cb=log_cb)
+            run_batch_investigations(
+                iterations=iterations,
+                single_alert_id=alert_id,
+                log_cb=log_cb,
+                batch_id=resolved_batch_id,
+            )
             # Update alert status in card_gold.alerts
             try:
                 update_sql = "UPDATE `card_gold.alerts` SET status = 'INVESTIGATED' WHERE alert_id = @alert_id"
@@ -115,6 +123,7 @@ class AgentInvestigationService:
             "status": "SUCCESS",
             "message": f"Successfully investigated {len(target_alerts)} alert(s).",
             "investigated_count": len(target_alerts),
+            "batch_id":resolved_batch_id,
             "alerts": target_alerts,
             "dossiers": dossier_rows,
         }

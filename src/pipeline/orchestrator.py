@@ -59,6 +59,7 @@ class PipelineOrchestrator:
         single_alert_id: Optional[str] = None,
         only_pending: bool = True,
         log_cb: Optional[Callable[[str], None]] = None,
+        batch_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Runs Step 4: AI Card Risk Investigation Agent."""
         if log_cb:
@@ -67,6 +68,7 @@ class PipelineOrchestrator:
             iterations=iterations,
             single_alert_id=single_alert_id,
             only_pending=only_pending,
+            batch_id=batch_id,
             log_cb=log_cb,
         )
         if log_cb:
@@ -99,7 +101,7 @@ class PipelineOrchestrator:
         gold_res = self.run_stage_gold(batch_id=active_batch_id, log_cb=log_cb)
 
         # 4. AI Agent Investigations on pending alerts
-        agent_res = self.run_stage_agent(iterations=iterations, only_pending=True, log_cb=log_cb)
+        agent_res = self.run_stage_agent(iterations=iterations, only_pending=True, batch_id=active_batch_id, log_cb=log_cb)
 
         if log_cb:
             log_cb("==================================================================")

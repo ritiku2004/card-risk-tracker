@@ -94,6 +94,8 @@
     th, td { padding: 10px 18px; border-bottom: 1px solid var(--line-subtle); white-space: nowrap; font-size: 13px; }
     tbody tr:last-child td { border-bottom: 0; }
     tbody tr:hover { background: #f8fafc; }
+    .batch-metric { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+    .batch-metric small { display: block; color: var(--muted); font-size: 11px; line-height: 1.4; white-space: normal; }
     .mono { font-family: var(--mono); font-size: 12px; font-weight: 500; color: #334155; }
     .rule-subtitle { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
     
@@ -268,6 +270,19 @@
           <p class="muted">Timing and provider-reported token usage for every investigation run.</p></div>
       </div>
       <div id="admin-library" class="panel">
+        <div class="table-heading">
+          <div>
+            <h2>Batch averages</h2>
+            <p class="muted">Average total tokens and investigation time, grouped by batch ID. Token averages may be partial when provider usage is missing; older runs without a batch ID are grouped as legacy runs.</p>
+          </div>
+        </div>
+        <div id="admin-batch-state" class="state" role="status"></div>
+        <div id="admin-batch-table-wrap" class="table-wrap" hidden>
+          <table aria-label="Average investigation metrics by batch">
+            <thead><tr><th>Batch ID</th><th>Investigations</th><th>Avg total tokens</th><th>Avg time</th></tr></thead>
+            <tbody id="admin-batch-rows"></tbody>
+          </table>
+        </div>
         <form id="admin-filter" class="admin-toolbar">
           <div><label for="admin-search">Search alert ID</label><input id="admin-search" type="search" maxlength="128" placeholder="All investigation runs" autocomplete="off"></div>
           <button class="button" type="submit">Search</button>
@@ -388,6 +403,7 @@
     let libraryLoaded = false;
     let detailRequest = 0;
     let adminRequest = 0;
+    let batchAveragesRequest = 0;
     let adminOffset = 0;
     let adminNextOffset = null;
     let adminFilter = "";
@@ -404,6 +420,12 @@
 
     function metricValue(value) {
       return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-IN") : "Not recorded";
+    }
+
+    function averageValue(value) {
+      return typeof value === "number" && Number.isFinite(value)
+        ? value.toLocaleString("en-IN", { maximumFractionDigits: 1 })
+        : "Not recorded";
     }
 
     function duration(value) {
@@ -424,6 +446,57 @@
       container.append(card);
     }
 
+    async function loadBatchAverages() {
+      const requestId = ++batchAveragesRequest;
+      $("admin-batch-table-wrap").hidden = true;
+      setState($("admin-batch-state"), "Loading batch averages", "Please wait a moment.");
+      try {
+        const data = await fetchJson("/api/admin/batch-averages");
+        if (requestId !== batchAveragesRequest) return;
+        if (!Array.isArray(data.batches)) throw new Error("Invalid batch averages");
+        if (!data.batches.length) {
+          setState($("admin-batch-state"), "No batch metrics found", "Batch averages will appear after investigation runs are recorded.");
+          return;
+        }
+        const rows = $("admin-batch-rows");
+        rows.replaceChildren();
+        for (const batch of data.batches) {
+          const row = element("tr");
+          row.append(
+            element("td", batch.batch_id === "AGENT_RUN" ? "Legacy runs (batch not recorded)" : valueOrUnavailable(batch.batch_id)),
+            element("td", metricValue(batch.investigation_count)),
+          );
+          const tokenCell = element("td");
+          const tokenDetail = element("div", null, "batch-metric");
+          tokenDetail.append(
+            element("span", averageValue(batch.avg_total_tokens)),
+            element("small", `${metricValue(batch.token_sample_count)} runs with token data`),
+          );
+          tokenCell.append(tokenDetail);
+          const durationCell = element("td");
+          const durationDetail = element("div", null, "batch-metric");
+          durationDetail.append(
+            element("span", duration(batch.avg_duration_ms)),
+            element("small", `${metricValue(batch.duration_sample_count)} runs with timing data`),
+          );
+          durationCell.append(durationDetail);
+          row.append(tokenCell, durationCell);
+          rows.append(row);
+        }
+        $("admin-batch-state").hidden = true;
+        $("admin-batch-table-wrap").hidden = false;
+      } catch (error) {
+        if (requestId !== batchAveragesRequest) return;
+        setState(
+          $("admin-batch-state"),
+          "Unable to load batch averages",
+          "Check your connection and warehouse access, then try again.",
+          true,
+          loadBatchAverages,
+        );
+      }
+    }
+
     function jsonDetails(container, title, data) {
       const details = element("details");
       details.append(element("summary", title), element("pre", JSON.stringify(data, null, 2)));
@@ -432,6 +505,7 @@
 
     async function loadAdmin(offset = 0) {
       const requestId = ++adminRequest;
+      loadBatchAverages();
       adminOffset = offset;
       adminNextOffset = null;
       $("admin-library").hidden = false;

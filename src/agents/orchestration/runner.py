@@ -66,6 +66,7 @@ def ensure_agent_runs_table():
         client.execute_query(ddl)
     migration = f"""
     ALTER TABLE `{table_id}`
+      ADD COLUMN IF NOT EXISTS batch_id STRING,
       ADD COLUMN IF NOT EXISTS run_id STRING,
       ADD COLUMN IF NOT EXISTS run_status STRING,
       ADD COLUMN IF NOT EXISTS duration_ms FLOAT64,
@@ -198,7 +199,7 @@ def _verify_dossier_confidence(
 
 def _investigate_and_persist(
     agent: ADKRiskInvestigationAgent, verifier: CitationVerifier,
-    alert_id: str, run_number: int, log_cb: Any,
+    alert_id: str, run_number: int, log_cb: Any, batch_id: str,
 ) -> InvestigationDossier:
     metrics = InvestigationMetrics()
     try:
@@ -210,23 +211,28 @@ def _investigate_and_persist(
         metrics.finish("cancelled" if metrics.status == "cancelled" else "failed", error)
         try:
             persist_agent_run(
-                alert_id, run_number, None, metrics.tool_calls, execution_metrics=metrics,
+                alert_id, run_number, None, metrics.tool_calls,
+                batch_id=batch_id, execution_metrics=metrics,
             )
         except Exception:
             logger.exception("Could not persist failed investigation metrics for %s", alert_id)
         raise
     metrics.finish(metrics.status if metrics.status != "running" else "completed")
-    persist_agent_run(alert_id, run_number, dossier, tool_calls, execution_metrics=metrics)
+    persist_agent_run(
+        alert_id, run_number, dossier, tool_calls,
+        batch_id=batch_id, execution_metrics=metrics,
+    )
     return dossier
 
 
-def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, log_cb: Any = None):
+def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, log_cb: Any = None , batch_id:str = None):
     """
     Executes investigations across specified iterations.
     If single_alert_id is provided, only investigates that alert.
     Validates deterministic consistency across runs.
     """
     ensure_agent_runs_table()
+    resolved_batch_id = batch_id or f"AGENT_{uuid4()}"
     if single_alert_id:
         alerts = [single_alert_id.strip()]
         logger.info(f"Targeting single alert: {single_alert_id}")
@@ -261,7 +267,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
 
             def _investigate_worker(aid: str):
                 local_agent = ADKRiskInvestigationAgent()
-                dossier = _investigate_and_persist(local_agent, verifier, aid, run_idx, log_cb)
+                dossier = _investigate_and_persist(local_agent, verifier, aid, run_idx, log_cb , resolved_batch_id)
                 return aid, dossier.recommendation, dossier.confidence
 
             with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -284,7 +290,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
         else:
             # Sequential execution fallback
             for alert_id in alerts:
-                dossier = _investigate_and_persist(agent, verifier, alert_id, run_idx, log_cb)
+                dossier = _investigate_and_persist(agent, verifier, alert_id, run_idx, log_cb , resolved_batch_id)
                 run_history[alert_id].append(dossier.recommendation)
                 logger.info(f"Result for {alert_id}: {dossier.recommendation} (Confidence: {dossier.confidence})")
 

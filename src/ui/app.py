@@ -290,6 +290,36 @@ def get_admin_investigations(
     }
 
 
+@app.get("/api/admin/batch-averages")
+def get_admin_batch_averages(limit: int = Query(100 , ge = 1 , le = 500)):
+    """Returns average token usage and duration grouped by investigation batch."""
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    total_tokens = "SAFE_CAST(JSON_VALUE(execution_metrics, '$.token_totals.total_tokens') AS FLOAT64)"
+    query = f"""
+    SELECT
+      batch_id,
+      COUNT(*) AS investigation_count,
+      COUNTIF({total_tokens} IS NOT NULL) AS token_sample_count,
+      AVG({total_tokens}) AS avg_total_tokens,
+      COUNTIF(duration_ms IS NOT NULL) AS duration_sample_count,
+      AVG(duration_ms) AS avg_duration_ms
+    FROM `{table_id}`
+    GROUP BY batch_id
+    ORDER BY MAX(run_time) DESC, batch_id DESC
+    LIMIT @limit
+    """
+    try:
+        ensure_agent_runs_table()
+        rows = get_bq_client().execute_query(
+            query,
+            parameters=[bigquery.ScalarQueryParameter("limit", "INT64", limit)],
+        )
+    except Exception:
+        logger.exception("Could not load Admin Panel batch averages")
+        raise HTTPException(status_code=503, detail="Unable to load batch averages.")
+    return {"batches": [dict(row) for row in rows]}
+
+
 @app.get("/api/admin/investigations/{run_key}")
 def get_admin_investigation(run_key: str):
     """Returns per-model-request usage and per-tool timings for one run."""
@@ -430,6 +460,7 @@ async def trigger_agent(req: Optional[TriggerRequest] = None):
             iterations=iterations,
             single_alert_id=single_alert,
             only_pending=True,
+            batch_id=req.batch_id if req else None,
         )
         return JSONResponse(content=res)
     except Exception as e:
