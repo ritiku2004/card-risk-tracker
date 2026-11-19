@@ -7,7 +7,7 @@ import os
 import sys
 import json
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
 from google.cloud import bigquery
@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field , model_validator 
 
 from src.warehouse.bq_client import get_bq_client
 from src.pipeline.orchestrator import PipelineOrchestrator
@@ -101,10 +101,22 @@ class TriggerRequest(BaseModel):
 
 
 class ReviewSubmission(BaseModel):
-    action: str  # 'APPROVE' or 'OVERRIDE'
-    final_verdict: str  # 'CLEAR', 'VERIFY', 'ESCALATE'
-    notes: str
-    reviewer: Optional[str] = "risk_analyst"
+    action: Literal["APPROVE", "OVERRIDE"]
+    final_verdict: Literal["CLEAR", "VERIFY", "ESCALATE"]
+    run_key: str = Field(min_length=1, max_length=256)
+    notes: str = Field(default="", max_length=4000)
+    reviewer: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_review(self):
+        self.run_key = self.run_key.strip()
+        self.notes = self.notes.strip()
+        self.reviewer = self.reviewer.strip()
+        if not self.run_key or not self.reviewer:
+            raise ValueError("A report and reviewer are required.")
+        if self.action == "OVERRIDE" and not self.notes:
+            raise ValueError("An override requires justification.")
+        return self
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -185,8 +197,9 @@ async def get_alert_detail(alert_id: str):
     alert_data = dict(alert_rows[0])
 
     # Query latest agent run
-    run_query = """
-    SELECT 
+    run_query = f"""
+    SELECT
+      {_RUN_KEY_SQL} AS run_key, 
       run_number,
       FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
       recommendation,
@@ -195,7 +208,7 @@ async def get_alert_detail(alert_id: str):
       TO_JSON_STRING(output_json) AS output_json_str
     FROM `card_gold.agent_runs`
     WHERE alert_id = @alert_id AND recommendation != 'FAILED'
-    ORDER BY run_time DESC
+    ORDER BY run_time DESC , run_key DESC
     LIMIT 1
     """
     run_rows = bq.execute_query(run_query, parameters=params)
@@ -218,6 +231,7 @@ async def get_alert_detail(alert_id: str):
             raise HTTPException(status_code=500, detail="Unable to read the investigation report.")
 
         alert_data["latest_run"] = {
+            "run_key":run.get("run_key"),
             "run_number": run.get("run_number"),
             "run_time_ist": run.get("run_time_ist"),
             "recommendation": run.get("recommendation"),
@@ -368,40 +382,82 @@ async def review_alert(alert_id: str, submission: ReviewSubmission):
       final_verdict STRING NOT NULL OPTIONS(description = 'Final verdict: CLEAR, VERIFY, or ESCALATE'),
       notes STRING NOT NULL OPTIONS(description = 'Analyst review justification notes'),
       reviewer STRING NOT NULL OPTIONS(description = 'Reviewer username'),
-      reviewed_at DATETIME NOT NULL OPTIONS(description = 'IST timestamp of review submission')
+      reviewed_at DATETIME NOT NULL OPTIONS(description = 'IST timestamp of review submission'),
+      run_key STRING,
+      agent_recommendation STRING
     )
     """
     try:
         bq.execute_query(ensure_reviews_table)
-    except Exception as e:
-        logger.warning(f"Failed ensuring analyst_reviews table: {e}")
+        bq.execute_query("""
+        ALTER TABLE `card_gold.analyst_reviews`
+          ADD COLUMN IF NOT EXISTS run_key STRING,
+          ADD COLUMN IF NOT EXISTS agent_recommendation STRING
+        """)
+    except Exception:
+        logger.exception("Could not prepare analyst reviews table")
+        raise HTTPException(status_code=503, detail="Unable to prepare review audit storage.")
 
-    # 2. Record review audit
-    insert_review = """
-    INSERT INTO `card_gold.analyst_reviews` (alert_id, action, final_verdict, notes, reviewer, reviewed_at)
-    VALUES (@alert_id, @action, @final_verdict, @notes, @reviewer, DATETIME(@reviewed_at))
+    review_sql = f"""
+    DECLARE current_run_key STRING;
+    DECLARE current_recommendation STRING;
+    DECLARE outcome STRING DEFAULT 'SUCCESS';
+    BEGIN TRANSACTION;
+    SET (current_run_key, current_recommendation) = (
+      SELECT AS STRUCT {_RUN_KEY_SQL}, recommendation
+      FROM `card_gold.agent_runs`
+      WHERE alert_id = @alert_id AND recommendation != 'FAILED'
+      ORDER BY run_time DESC, {_RUN_KEY_SQL} DESC
+      LIMIT 1
+    );
+    IF NOT EXISTS (SELECT 1 FROM `card_gold.alerts` WHERE alert_id = @alert_id) THEN
+      SET outcome = 'NOT_FOUND';
+    ELSEIF current_run_key IS NULL OR current_run_key != @run_key THEN
+      SET outcome = 'STALE';
+    ELSEIF ( @action = 'APPROVE' AND @final_verdict != current_recommendation )
+        OR ( @action = 'OVERRIDE' AND @final_verdict = current_recommendation ) THEN
+      SET outcome = 'INVALID_DECISION';
+    ELSE
+      INSERT INTO `card_gold.analyst_reviews`
+        (alert_id, action, final_verdict, notes, reviewer, reviewed_at, run_key, agent_recommendation)
+      VALUES (@alert_id, @action, @final_verdict, @notes, @reviewer, DATETIME(@reviewed_at),
+        current_run_key, current_recommendation);
+      UPDATE `card_gold.alerts` SET status = @status WHERE alert_id = @alert_id;
+    END IF;
+    COMMIT TRANSACTION;
+    SELECT outcome;
     """
+    status_val = f"REVIEWED_{submission.final_verdict}"
     rev_params = [
         bigquery.ScalarQueryParameter("alert_id", "STRING", clean_id),
-        bigquery.ScalarQueryParameter("action", "STRING", submission.action.upper()),
-        bigquery.ScalarQueryParameter("final_verdict", "STRING", submission.final_verdict.upper()),
-        bigquery.ScalarQueryParameter("notes", "STRING", submission.notes.strip()),
-        bigquery.ScalarQueryParameter("reviewer", "STRING", (submission.reviewer or "risk_analyst").strip()),
+        bigquery.ScalarQueryParameter("action", "STRING", submission.action),
+        bigquery.ScalarQueryParameter("final_verdict", "STRING", submission.final_verdict),
+        bigquery.ScalarQueryParameter("run_key", "STRING", submission.run_key),
+        bigquery.ScalarQueryParameter("notes", "STRING", submission.notes),
+        bigquery.ScalarQueryParameter("reviewer", "STRING", submission.reviewer),
         bigquery.ScalarQueryParameter("reviewed_at", "STRING", now_ist),
+        bigquery.ScalarQueryParameter("status", "STRING", status_val),
     ]
     try:
         bq.execute_query(insert_review, parameters=rev_params)
     except Exception as e:
         logger.warning(f"Could not record analyst review: {e}")
 
-    # 3. Update alert status in card_gold.alerts
-    status_val = f"REVIEWED_{submission.final_verdict.upper()}"
-    update_sql = "UPDATE `card_gold.alerts` SET status = @status WHERE alert_id = @alert_id"
-    up_params = [
-        bigquery.ScalarQueryParameter("status", "STRING", status_val),
-        bigquery.ScalarQueryParameter("alert_id", "STRING", clean_id),
-    ]
-    bq.execute_query(update_sql, parameters=up_params)
+    try:
+        rows = bq.execute_query(review_sql, parameters=rev_params)
+    except Exception:
+        logger.exception("Could not submit analyst review for %s", clean_id)
+        raise HTTPException(status_code=503, detail="Unable to save the review and update the alert.")
+    outcome = rows[0].get("outcome") if rows else None
+    if outcome == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail="Alert not found.")
+    if outcome == "STALE":
+        raise HTTPException(status_code=409, detail="The report has changed. Reload it before reviewing.")
+    if outcome == "INVALID_DECISION":
+        raise HTTPException(status_code=422, detail="Approval must match the recommendation; an override must differ.")
+    if outcome != "SUCCESS":
+        logger.error("Unexpected review transaction result for %s: %r", clean_id, outcome)
+        raise HTTPException(status_code=503, detail="Unable to confirm the review was saved.")
 
     return JSONResponse(content={
         "status": "SUCCESS",

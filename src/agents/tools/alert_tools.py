@@ -24,8 +24,8 @@ def clear_customer_cache():
 
 def get_alert(alert_id: str) -> Dict[str, Any]:
     """
-    Step 1 Tool: Retrieves the risk alert details and triggering payment, dispute, or repayment IDs.
-    MUST be called at the start of every alert investigation.
+    Retrieves the risk alert details and triggering payment, dispute, or repayment IDs.
+    Use as a fallback when prefetched alert facts are unavailable or missing a required detail.
 
     Args:
         alert_id: The unique alert identifier formatted as ALT-YYYYMM-XXX (e.g. 'ALT-202609-001').

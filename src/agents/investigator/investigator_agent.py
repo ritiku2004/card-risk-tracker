@@ -222,6 +222,7 @@ class ADKRiskInvestigationAgent:
                 f"- Alert Date: {adate}\n"
                 f"- Observed Value: {obs_val} (Threshold: {thresh_val})\n"
                 f"- Triggering IDs: {t_ids}\n\n"
+                "Use these prefetched facts. Do not call get_alert again unless a required alert detail is missing.\n\n"
                 f"=== ACTIVE DYNAMIC PLAYBOOK ({rid}) ===\n"
                 f"{active_playbook}\n"
                 f"{pk_instructions}\n"
@@ -236,6 +237,7 @@ class ADKRiskInvestigationAgent:
         else:
             prompt_text = (
                 f"You are investigating alert_id '{alert_id}'.\n"
+                "The prefetch did not supply the required alert facts.\n"
                 f"{pk_instructions}\n"
                 f"Execution Steps:\n"
                 f"1. Call get_alert('{alert_id}') to discover customer_id, rule_id (R1/R2/R3/R4), breach date, and triggering IDs.\n"

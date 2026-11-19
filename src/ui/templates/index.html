@@ -29,7 +29,7 @@
       font: 13.5px/1.55 var(--font);
       -webkit-font-smoothing: antialiased;
     }
-    button, input, select { font: inherit; }
+    button, input, select, textarea { font: inherit; }
     button, a { -webkit-tap-highlight-color: transparent; }
     button { cursor: pointer; }
     :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -75,13 +75,17 @@
     /* Filter Bar */
     .filters { padding: 14px 18px; display: grid; grid-template-columns: minmax(220px, 1fr) 180px 180px; gap: 12px; border-bottom: 1px solid var(--line); background: #fafafa; }
     label { display: block; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .03em; }
-    input, select { 
+    input, select, textarea { 
       width: 100%; height: 34px; padding: 0 10px; border: 1px solid #cbd5e1; 
       border-radius: 6px; background: white; color: var(--ink); font-size: 13px; 
       transition: border-color .15s ease;
     }
     input:focus, select:focus { border-color: var(--primary); outline: none; }
     input::placeholder { color: #94a3b8; }
+    textarea { height: auto; min-height: 80px; padding: 8px 10px; resize: vertical; }
+    .review-form { display: grid; gap: 12px; margin-top: 12px; }
+    .review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .review-message { margin: 0; color: #b91c1c; }
     
     .table-heading { padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line-subtle); }
     .table-heading h2 { margin: 0; font-size: 14px; }
@@ -214,7 +218,7 @@
     .evidence-meta { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; font-family: var(--mono); }
     @media print {
       body { background: white; font-size: 11pt; }
-      .topbar, .footer, .back, .print-button, #library-view, #admin-view { display: none !important; }
+      .topbar, .footer, .back, .print-button, #library-view, #admin-view, #review-open, #review-form { display: none !important; }
       main { max-width: none; padding: 0; }
       .report-layout { display: block; }
       .panel { box-shadow: none; margin-bottom: 12px; break-inside: avoid; }
@@ -360,7 +364,21 @@
               <p class="section-kicker">Agent assessment</p>
               <div class="decision-badges"><span id="report-recommendation" class="badge"></span><span id="report-confidence" class="badge"></span></div>
               <h2>Investigation summary</h2><p id="report-summary"></p>
-              <div class="notice">This is an AI recommendation, not a final decision. Human review is required.</div>
+              <div class="notice">This is an AI recommendation, not a final decision. Decisions are recorded through human review.</div>
+            </section>
+            <section class="panel section" id="human-review">
+              <p class="section-kicker">Human review</p>
+              <h2>Review the recommendation</h2>
+              <p id="review-status" class="side-note"></p>
+              <button id="review-open" class="button" type="button" aria-expanded="false" aria-controls="review-form">Human review</button>
+              <form id="review-form" class="review-form" hidden>
+                <div><label for="reviewer">Reviewer name</label><input id="reviewer" maxlength="128" required autocomplete="name"></div>
+                <div><label for="review-action">Decision</label><select id="review-action"><option value="APPROVE">Continue with agent recommendation</option><option value="OVERRIDE">Override recommendation</option></select></div>
+                <div id="review-verdict-wrap" hidden><label for="review-verdict">Override verdict</label><select id="review-verdict"><option value="">Select a different verdict</option><option value="CLEAR">Clear</option><option value="VERIFY">Verify</option><option value="ESCALATE">Escalate</option></select></div>
+                <div><label for="review-notes">Review notes <span id="review-notes-hint">(optional)</span></label><textarea id="review-notes" maxlength="4000"></textarea></div>
+                <p id="review-message" class="review-message" role="status" aria-live="polite"></p>
+                <div class="review-actions"><button id="review-submit" class="button" type="submit">Submit review</button><button id="review-cancel" class="button" type="button">Cancel</button></div>
+              </form>
             </section>
             <section class="panel section">
               <p class="section-kicker">Understanding confidence</p><h2>Agent confidence</h2>
@@ -402,6 +420,7 @@
     let alerts = [];
     let libraryLoaded = false;
     let detailRequest = 0;
+    let currentReport = null;
     let adminRequest = 0;
     let batchAveragesRequest = 0;
     let adminOffset = 0;
@@ -850,6 +869,10 @@
           link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
           link.setAttribute("aria-label", `View report for ${alert.alert_id}`);
           actionCell.append(link);
+          const review = element("a", "Human review", "button");
+          review.href = `#review/${encodeURIComponent(alert.alert_id)}`;
+          review.setAttribute("aria-label", `Human review for ${alert.alert_id}`);
+          actionCell.append(document.createTextNode(" "), review);
         } else {
           actionCell.append(element("span", "No report yet", "muted"));
         }
@@ -897,6 +920,15 @@
       }
       if (!run.dossier || typeof run.dossier !== "object" || Array.isArray(run.dossier)) throw new Error("Invalid report");
       const dossier = run.dossier;
+      currentReport = alert;
+      $("review-form").reset();
+      $("review-form").hidden = true;
+      $("review-open").setAttribute("aria-expanded", "false");
+      $("review-message").textContent = "";
+      $("review-status").textContent = alert.status && alert.status.startsWith("REVIEWED_")
+        ? `Alert status: ${alert.status.slice("REVIEWED_".length)} from a prior review. You can submit another review.`
+        : "Review the evidence, then continue with the agent recommendation or select a different verdict.";
+      updateReviewAction();
       const rule = ruleFor(alert.rule_id);
       $("report-title").textContent = valueOrUnavailable(alert.alert_id);
       $("report-customer").textContent = `Customer: ${valueOrUnavailable(alert.customer_id)}`;
@@ -925,8 +957,9 @@
       $("report-content").hidden = false;
     }
 
-    async function showReport(alertId) {
+    async function showReport(alertId, openReview = false) {
       const requestId = ++detailRequest;
+      currentReport = null;
       $("library-view").hidden = true;
       $("report-view").hidden = false;
       $("report-content").hidden = true;
@@ -935,9 +968,14 @@
         const alert = await fetchJson(`/api/alerts/${encodeURIComponent(alertId)}`);
         if (requestId !== detailRequest) return;
         renderReport(alert);
+        if (openReview && currentReport) {
+          toggleReview(true);
+          $("human-review").scrollIntoView();
+          $("reviewer").focus();
+        }
       } catch (error) {
         if (requestId !== detailRequest) return;
-        setState($("report-state"), "Unable to load this report", "The report may be unavailable or could not be read. Please try again.", true, () => showReport(alertId));
+        setState($("report-state"), "Unable to load this report", "The report may be unavailable or could not be read. Please try again.", true, () => showReport(alertId, openReview));
       }
     }
 
@@ -967,11 +1005,11 @@
       }
       adminRequest++;
       $("reports-nav").setAttribute("aria-current", "page");
-      const prefix = "#report/";
+      const prefix = location.hash.startsWith("#review/") ? "#review/" : "#report/";
       if (location.hash.startsWith(prefix)) {
         try {
           const id = decodeURIComponent(location.hash.slice(prefix.length));
-          if (id) { showReport(id); return; }
+          if (id) { showReport(id, prefix === "#review/"); return; }
         } catch (error) {
           detailRequest++;
           $("library-view").hidden = true;
@@ -992,6 +1030,66 @@
     $("recommendation-filter").addEventListener("change", renderLibrary);
     $("confidence-filter").addEventListener("change", renderLibrary);
     $("print").addEventListener("click", () => window.print());
+    function toggleReview(open) {
+      $("review-form").hidden = !open;
+      $("review-open").setAttribute("aria-expanded", String(open));
+      if (open) $("reviewer").focus();
+    }
+
+    function updateReviewAction() {
+      const override = $("review-action").value === "OVERRIDE";
+      $("review-verdict-wrap").hidden = !override;
+      $("review-verdict").required = override;
+      $("review-notes").required = override;
+      $("review-notes-hint").textContent = override ? "(required for override)" : "(optional)";
+      for (const option of $("review-verdict").options) {
+        option.disabled = Boolean(option.value && currentReport && option.value === currentReport.latest_run.recommendation);
+      }
+      if ($("review-verdict").selectedOptions[0].disabled) $("review-verdict").value = "";
+    }
+
+    $("review-open").addEventListener("click", () => toggleReview($("review-form").hidden));
+    $("review-cancel").addEventListener("click", () => toggleReview(false));
+    $("review-action").addEventListener("change", updateReviewAction);
+    $("review-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!currentReport) return;
+      const report = currentReport;
+      const requestId = detailRequest;
+      const action = $("review-action").value;
+      const reviewer = $("reviewer").value.trim();
+      const notes = $("review-notes").value.trim();
+      if (!reviewer || (action === "OVERRIDE" && !notes)) {
+        $("review-message").textContent = "Enter a reviewer name and justification for an override.";
+        return;
+      }
+      $("review-submit").disabled = true;
+      $("review-message").textContent = "";
+      try {
+        const response = await fetch(`/api/alerts/${encodeURIComponent(report.alert_id)}/review`, {
+          method: "POST",
+          headers: { "Accept": "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            final_verdict: action === "APPROVE" ? report.latest_run.recommendation : $("review-verdict").value,
+            run_key: report.latest_run.run_key,
+            reviewer,
+            notes
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Unable to submit review.");
+        libraryLoaded = false;
+        if (requestId !== detailRequest) return;
+        report.status = result.new_status;
+        $("review-status").textContent = `Review saved. Current decision: ${result.final_verdict}.`;
+        toggleReview(false);
+      } catch (error) {
+        if (requestId === detailRequest) $("review-message").textContent = error.message || "Unable to submit review.";
+      } finally {
+        $("review-submit").disabled = false;
+      }
+    });
     $("admin-filter").addEventListener("submit", event => {
       event.preventDefault();
       adminFilter = $("admin-search").value.trim();
