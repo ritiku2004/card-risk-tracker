@@ -424,7 +424,7 @@
 
     function averageValue(value) {
       return typeof value === "number" && Number.isFinite(value)
-        ? value.toLocaleString("en-IN", { maximumFractionDigits: 1 })
+        ? Math.round(value).toLocaleString("en-IN")
         : "Not recorded";
     }
 
