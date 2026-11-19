@@ -251,7 +251,7 @@ def run_batch_investigations(iterations: int = 1, single_alert_id: str = None, l
     run_history: Dict[str, List[str]] = {aid: [] for aid in alerts}
 
     # Parallel concurrency configuration (bounded to prevent rate limits)
-    max_workers_cfg = int(os.environ.get("AGENT_MAX_WORKERS", 1))
+    max_workers_cfg = int(os.environ.get("AGENT_MAX_WORKERS", 3))
 
     for run_idx in range(1, iterations + 1):
         iter_msg = f"=== ITERATION {run_idx}/{iterations} ==="
