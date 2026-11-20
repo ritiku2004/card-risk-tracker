@@ -199,7 +199,7 @@ async def get_alert_detail(alert_id: str):
     # Query latest agent run
     run_query = f"""
     SELECT
-      {_RUN_KEY_SQL} AS run_key, 
+      {_RUN_KEY_SQL} AS run_key,
       run_number,
       FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
       recommendation,

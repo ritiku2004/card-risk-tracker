@@ -78,6 +78,7 @@ class ADKRiskInvestigationAgent:
         gen_cfg = types.GenerateContentConfig(
             temperature=self.temperature,
             seed=self.seed,
+            max_output_tokens=agent_cfg.get("max_output_tokens"),
         )
         self.agent = Agent(
             name=self.name,

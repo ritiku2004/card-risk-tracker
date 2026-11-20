@@ -9,6 +9,7 @@ agent:
   model: "gemini-3.5-flash"
   temperature: 0.0          # Non-negotiable invariant: zero temperature ensures deterministic stability
   seed: 42                  # Pinned seed for deterministic inference
+  max_output_tokens: 8192  # Per Gemini request, not per investigation
   max_tool_steps: 12        # Circuit breaker: maximum tool-calling steps per alert investigation
   timeout_seconds: 60
   max_workers: 3            # Bounded concurrency for batch runs (prevents API rate limits)
