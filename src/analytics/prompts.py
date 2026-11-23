@@ -47,6 +47,7 @@ CRITICAL INVARIANTS:
 4. Filter on partition columns where applicable (e.g., `summary_month`, `txn_timestamp`, `alert_date`).
 5. Include a sensible LIMIT (e.g. LIMIT 10 or LIMIT 100) to avoid unbounded scans.
 6. Return ONLY the raw SQL query, enclosed within ```sql and ``` markdown code block. Do NOT include extraneous conversational filler before or after the SQL block.
+7. Use exact physical column names from the supplied schema. In `card_silver.card_transactions`, the primary key column is `txn_id` (not `transaction_id`).
 
 Schema Context:
 {schema_context}

@@ -365,7 +365,7 @@ LIMIT 50"""
         # Pattern 3: Customer specific purchases or transactions
         if cust_id and any(w in q for w in ("purchase", "purchases", "transaction", "transactions", "spend", "order", "orders", "history")):
             return f"""SELECT
-    t.transaction_id,
+    t.txn_id,
     t.customer_id,
     c.full_name AS customer_name,
     t.merchant_id,
@@ -399,7 +399,7 @@ LIMIT 10"""
             if days_match:
                 days = int(days_match.group(1))
             return f"""SELECT
-    t.transaction_id,
+    t.txn_id,
     t.customer_id,
     c.full_name AS customer_name,
     t.merchant_id,

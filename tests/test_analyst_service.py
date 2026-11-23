@@ -83,6 +83,15 @@ def test_purchases_last_30_days_query(service):
     assert "30 DAY" in resp.generated_sql or "txn_timestamp" in resp.generated_sql
 
 
+def test_customer_transaction_query_uses_physical_txn_id_column(service):
+    req = AnalystChatRequest(question="Get me all transactions for customer C1003")
+    resp = service.process_question(req)
+
+    assert resp.status == "SUCCESS"
+    assert "t.txn_id" in resp.generated_sql
+    assert "t.transaction_id" not in resp.generated_sql
+
+
 def test_policies_associated_with_customer_query(service):
     req = AnalystChatRequest(question="Show all policies associated with customer ABC123")
     resp = service.process_question(req)

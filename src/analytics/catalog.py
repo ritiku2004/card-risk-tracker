@@ -43,15 +43,14 @@ BUILTIN_TABLE_CATALOG: Dict[str, TableMetadata] = {
         business_name="Card Transactions / Purchases",
         business_synonyms=["transaction", "transactions", "purchase", "purchases", "spend", "swipes", "sales", "revenue"],
         columns=[
-            ColumnMetadata(name="transaction_id", data_type="STRING", description="Unique transaction identifier (e.g. TXN-...)"),
+            ColumnMetadata(name="txn_id", data_type="STRING", description="Unique transaction identifier (e.g. TXN-...)"),
             ColumnMetadata(name="customer_id", data_type="STRING", description="Foreign key to customer identifier"),
             ColumnMetadata(name="merchant_id", data_type="STRING", description="Foreign key to merchant identifier"),
             ColumnMetadata(name="amount", data_type="NUMERIC", description="Transaction value in INR"),
             ColumnMetadata(name="channel", data_type="STRING", description="Transaction channel: IN_STORE, ONLINE, or ATM"),
             ColumnMetadata(name="txn_city", data_type="STRING", description="Standardized 3-letter city code where transaction occurred"),
-            ColumnMetadata(name="txn_timestamp", data_type="TIMESTAMP", description="Wall-clock timestamp of transaction event (IST)", is_partition_key=True),
-            ColumnMetadata(name="is_declined", data_type="BOOLEAN", description="True if transaction was declined by risk rules"),
-            ColumnMetadata(name="decline_reason", data_type="STRING", description="Reason code if declined"),
+            ColumnMetadata(name="txn_timestamp", data_type="DATETIME", description="Local transaction datetime in Indian Standard Time (IST)", is_partition_key=True),
+            ColumnMetadata(name="status", data_type="STRING", description="Authorization outcome: APPROVED or DECLINED"),
         ],
         common_joins=[
             "card_silver.card_transactions.customer_id = card_silver.customers.customer_id",
@@ -100,7 +99,7 @@ BUILTIN_TABLE_CATALOG: Dict[str, TableMetadata] = {
         business_synonyms=["dispute", "disputes", "chargeback", "complaint", "fraud claim", "churn"],
         columns=[
             ColumnMetadata(name="dispute_id", data_type="STRING", description="Unique dispute identifier"),
-            ColumnMetadata(name="transaction_id", data_type="STRING", description="Target disputed transaction ID"),
+            ColumnMetadata(name="txn_id", data_type="STRING", description="Target disputed transaction ID"),
             ColumnMetadata(name="customer_id", data_type="STRING", description="Filing customer ID"),
             ColumnMetadata(name="dispute_amount", data_type="NUMERIC", description="Claimed disputed amount"),
             ColumnMetadata(name="dispute_reason", data_type="STRING", description="Reason: FRAUDULENT_TXN, GOODS_NOT_RECEIVED, INCORRECT_AMOUNT"),
