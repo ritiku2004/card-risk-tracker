@@ -21,6 +21,7 @@ from src.core.warehouse import resolve_project_id
 from src.analytics.models import (
     AnalystChatRequest,
     AnalystChatResponse,
+    ConversationMessage,
     ClarificationOption,
     SQLValidationResult,
     QueryExecutionMetric,
@@ -100,9 +101,10 @@ class AnalystChatService:
         """
         start_time = time.perf_counter()
         question = request.question.strip()
+        conversation_context = self._format_conversation_history(request.conversation_history)
 
         # Step 1: Intent & Ambiguity Detection
-        intent_info = self._detect_intent(question)
+        intent_info = self._detect_intent(question, conversation_context)
         intent = intent_info.get("intent", "DATABASE_QUERY")
 
         # Step 2: Handle Clarification
@@ -143,7 +145,7 @@ class AnalystChatService:
             schema_context = self.catalog.get_schema_prompt_context(question)
 
             # 4b. Generate BigQuery SQL
-            generated_sql = self._generate_sql(question, schema_context)
+            generated_sql = self._generate_sql(question, schema_context, conversation_context)
 
             # 4c. Validate and Execute query via dedicated read-only client with self-healing retry
             try:
@@ -155,7 +157,9 @@ class AnalystChatService:
             except Exception as exec_err:
                 err_msg = str(exec_err)
                 logger.warning(f"Initial query failed: {err_msg}. Attempting self-healing...")
-                healed_sql = self._heal_sql_query(generated_sql, err_msg, schema_context, question)
+                healed_sql = self._heal_sql_query(
+                    generated_sql, err_msg, schema_context, question, conversation_context
+                )
                 if healed_sql and healed_sql.strip() != generated_sql.strip():
                     logger.info(f"Retrying with self-healed SQL:\n{healed_sql}")
                     rows, validation, metric = self.bq_client.execute_readonly_query(
@@ -167,7 +171,9 @@ class AnalystChatService:
                     raise exec_err
 
             # 4d. Synthesize Business Summary & Highlights
-            synthesis = self._synthesize_results(question, validation.sanitized_sql, rows)
+            synthesis = self._synthesize_results(
+                question, validation.sanitized_sql, rows, conversation_context
+            )
 
             # Extract distinct column names from rows
             data_cols = list(rows[0].keys()) if rows else []
@@ -211,7 +217,12 @@ class AnalystChatService:
                 execution_time_ms=total_ms,
             )
 
-    def _detect_intent(self, question: str) -> Dict[str, Any]:
+    @staticmethod
+    def _format_conversation_history(history: List[ConversationMessage]) -> str:
+        """Formats the bounded prior conversation for model prompts."""
+        return "\n".join(f"{message.role.title()}: {message.content}" for message in history[-10:])
+
+    def _detect_intent(self, question: str, conversation_context: str = "") -> Dict[str, Any]:
         """
         Classifies intent and checks for ambiguity.
         """
@@ -261,7 +272,12 @@ class AnalystChatService:
             try:
                 response = self.genai_client.models.generate_content(
                     model=self.model_name,
-                    contents=f"Analyze this business question: '{question}'",
+                    contents=(
+                        f"Recent conversation:\n{conversation_context}\n\n"
+                        f"Analyze the latest business question: '{question}'"
+                        if conversation_context
+                        else f"Analyze this business question: '{question}'"
+                    ),
                     config=genai_types.GenerateContentConfig(
                         system_instruction=INTENT_DETECTION_SYSTEM_PROMPT,
                         response_mime_type="application/json",
@@ -304,6 +320,7 @@ class AnalystChatService:
         error_message: str,
         schema_context: str,
         question: str = "",
+        conversation_context: str = "",
     ) -> Optional[str]:
         """
         Attempts to automatically heal an invalid BigQuery SQL query based on error feedback
@@ -330,6 +347,7 @@ class AnalystChatService:
                     f"The following BigQuery SQL query failed execution with this error:\n"
                     f"ERROR: {error_message}\n\n"
                     f"FAILED SQL:\n```sql\n{sql}\n```\n\n"
+                    f"RECENT CONVERSATION:\n{conversation_context or '(none)'}\n\n"
                     f"ORIGINAL USER QUESTION: {question}\n\n"
                     f"Generate a corrected BigQuery SQL query that fixes this error. Follow all schema constraints.\n"
                     f"Return ONLY the corrected SQL query inside a ```sql code block."
@@ -352,7 +370,12 @@ class AnalystChatService:
 
         return None
 
-    def _generate_sql(self, question: str, schema_context: str) -> str:
+    def _generate_sql(
+        self,
+        question: str,
+        schema_context: str,
+        conversation_context: str = "",
+    ) -> str:
         """
         Generates BigQuery SQL from the analyst's question using Gemini,
         with a deterministic fallback generator.
@@ -361,7 +384,8 @@ class AnalystChatService:
         if self.genai_client:
             try:
                 prompt = (
-                    f"Business Question: {question}\n\n"
+                    f"Recent conversation:\n{conversation_context or '(none)'}\n\n"
+                    f"Latest business question: {question}\n\n"
                     f"Generate BigQuery SQL to answer this question. Follow all constraints."
                 )
                 response = self.genai_client.models.generate_content(
@@ -525,7 +549,13 @@ FROM `card_gold.alerts`
 ORDER BY alert_date DESC
 LIMIT 10"""
 
-    def _synthesize_results(self, question: str, sql: str, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _synthesize_results(
+        self,
+        question: str,
+        sql: str,
+        rows: List[Dict[str, Any]],
+        conversation_context: str = "",
+    ) -> Dict[str, Any]:
         """
         Synthesizes an executive business summary and key highlights from BigQuery results.
         """
@@ -534,6 +564,7 @@ LIMIT 10"""
             try:
                 sample_rows = rows[:10]
                 prompt = (
+                    f"Recent conversation:\n{conversation_context or '(none)'}\n"
                     f"User Question: {question}\n"
                     f"Executed SQL: {sql}\n"
                     f"Query Results (count={len(rows)}): {json.dumps(sample_rows, default=str)}\n\n"

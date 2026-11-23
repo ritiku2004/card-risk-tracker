@@ -190,6 +190,9 @@ FastAPI dashboard provides operations personnel with:
 * One-click trigger buttons for individual stages or master end-to-end execution.
 * Interactive Investigation Modal displaying cited evidence, step-by-step tool timeline, customer interrogation questions, and approval/override submission forms logging to `card_gold.analyst_reviews`.
 
+### Feature 5: Single-Thread Analyst Conversation Memory
+The Analyst chatbot keeps one conversation and remembers its latest 10 messages (user and assistant messages combined) in the browser. This context is sent with follow-up questions and restored from browser storage; the UI has no conversation list or clear-conversation control.
+
 ---
 
 ## 6. Key Architectural & Engineering Decisions

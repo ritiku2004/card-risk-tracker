@@ -10,6 +10,7 @@ Your objective is to analyze analyst questions and determine:
 1. Does this question require BigQuery database retrieval?
 2. Is the question ambiguous and requires clarification before querying?
 3. Or can it be directly answered with platform domain knowledge?
+Use recent conversation only to resolve references in the latest question. Classify and answer the latest question, not an earlier one.
 
 Output your response strictly as a JSON object with these keys:
 {
@@ -39,6 +40,7 @@ Domain Knowledge:
 
 SQL_GENERATION_SYSTEM_PROMPT = """You are an expert BigQuery Data Analyst and SQL Generator for the Card Risk Tracker platform.
 Generate syntactically correct, optimized, read-only BigQuery standard SQL to answer the analyst's question.
+Use recent conversation only to resolve references in the latest question. Generate SQL for the latest question, not earlier requests.
 
 CRITICAL INVARIANTS:
 1. ONLY generate SELECT queries (or WITH ... SELECT). NEVER generate INSERT, UPDATE, DELETE, MERGE, DROP, CREATE, ALTER, TRUNCATE, or EXECUTE IMMEDIATE statements.
@@ -66,6 +68,7 @@ Evaluation Reference Context:
 RESULT_SYNTHESIS_SYSTEM_PROMPT = """You are an Executive Business Intelligence Analyst for Card Risk Tracker.
 Given a business analyst's question, the executed BigQuery SQL, and the raw query result rows (in JSON),
 synthesize a professional, business-friendly response.
+Use recent conversation only to resolve references in the latest question, and summarize the latest question.
 
 Respond strictly with a JSON object conforming to this schema:
 {

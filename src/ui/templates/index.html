@@ -395,9 +395,8 @@
         <div>
           <p class="eyebrow">Conversational Analytics</p>
           <h1 id="analyst-title">AI Analyst Assistant</h1>
-          <p class="muted">Ask natural language business questions across BigQuery Medallion data (Bronze, Silver, Gold).</p>
+          <p class="muted">Ask natural language business questions across BigQuery Medallion data. Follow-ups use the last 10 messages in this conversation.</p>
         </div>
-        <button id="clear-chat" class="button" type="button">↻ <span>Clear Conversation</span></button>
       </div>
 
       <div class="chat-layout">
@@ -874,6 +873,67 @@
       return node;
     }
 
+    const CHAT_HISTORY_KEY = "card-risk-analyst-history";
+    let chatHistory = [];
+
+    function loadChatHistory() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(CHAT_HISTORY_KEY) || "[]");
+        if (!Array.isArray(saved)) return [];
+        return saved
+          .filter(message =>
+            message &&
+            (message.role === "user" || message.role === "assistant") &&
+            typeof message.content === "string" &&
+            message.content.trim()
+          )
+          .map(message => ({ role: message.role, content: message.content.slice(0, 4000) }))
+          .slice(-10);
+      } catch (error) {
+        console.warn("Could not restore analyst conversation history.", error);
+        return [];
+      }
+    }
+
+    function saveChatHistory() {
+      try {
+        localStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(chatHistory.slice(-10)));
+      } catch (error) {
+        console.warn("Could not persist analyst conversation history.", error);
+      }
+    }
+
+    function rememberChatTurn(question, answer) {
+      chatHistory.push(
+        { role: "user", content: question },
+        { role: "assistant", content: answer || "I couldn't complete that request." }
+      );
+      chatHistory = chatHistory.slice(-10);
+      saveChatHistory();
+    }
+
+    function restoreChatHistory() {
+      chatHistory = loadChatHistory();
+      if (!chatHistory.length) return;
+
+      const stream = $("chat-stream");
+      stream.replaceChildren();
+      for (const message of chatHistory) {
+        if (message.role === "user") {
+          stream.append(element("div", message.content, "chat-msg chat-msg-user"));
+        } else {
+          const bubble = element("div", null, "chat-msg chat-msg-assistant");
+          const summary = element("div", null, "chat-summary-box");
+          summary.append(
+            element("div", "Previous assistant response", "chat-summary-title"),
+            element("p", message.content, "chat-summary-text")
+          );
+          bubble.append(summary);
+          stream.append(bubble);
+        }
+      }
+    }
+
     function valueOrUnavailable(value) {
       return value === null || value === undefined || value === "" ? "Not available" : String(value);
     }
@@ -1226,6 +1286,7 @@
       const stream = $("chat-stream");
       const submitBtn = $("chat-submit");
       const inputField = $("chat-input");
+      const historyForRequest = chatHistory.slice(-10);
 
       // Append user message
       const userBubble = element("div", q, "chat-msg chat-msg-user");
@@ -1246,7 +1307,12 @@
         const resp = await fetch("/api/analyst/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question: q, include_sql: true, max_rows: 50 })
+          body: JSON.stringify({
+            question: q,
+            conversation_history: historyForRequest,
+            include_sql: true,
+            max_rows: 50
+          })
         });
         const data = await resp.json();
         loadingBubble.remove();
@@ -1347,6 +1413,7 @@
         }
 
         stream.append(assistantCard);
+        rememberChatTurn(q, data.business_summary || data.error_message || "Request completed.");
       } catch (err) {
         loadingBubble.remove();
         const errCard = element("div", null, "chat-msg chat-msg-assistant");
@@ -1355,6 +1422,7 @@
           <p class="chat-summary-text" style="color:#991b1b;">Failed to reach analytics assistant: ${err.message}</p>
         </div>`;
         stream.append(errCard);
+        rememberChatTurn(q, `Connection error: ${err.message}`);
       } finally {
         submitBtn.disabled = false;
         stream.scrollTop = stream.scrollHeight;
@@ -1374,17 +1442,8 @@
       }
     });
 
-    $("clear-chat").addEventListener("click", () => {
-      const stream = $("chat-stream");
-      stream.innerHTML = `<div class="chat-msg chat-msg-assistant">
-        <div class="chat-summary-box">
-          <div class="chat-summary-title"><span>💡 Conversation Cleared</span></div>
-          <p class="chat-summary-text">Ready for your next business question across BigQuery lakehouse tables.</p>
-        </div>
-      </div>`;
-    });
-
     window.addEventListener("hashchange", navigate);
+    restoreChatHistory();
     navigate();
   </script>
 </body>

@@ -8,6 +8,7 @@ metadata catalog services, and conversational analytics orchestration.
 from .models import (
     AnalystChatRequest,
     AnalystChatResponse,
+    ConversationMessage,
     ClarificationOption,
     SQLValidationResult,
     QueryExecutionMetric,
@@ -22,6 +23,7 @@ from .service import AnalystChatService, get_analyst_service
 __all__ = [
     "AnalystChatRequest",
     "AnalystChatResponse",
+    "ConversationMessage",
     "ClarificationOption",
     "SQLValidationResult",
     "QueryExecutionMetric",
