@@ -37,6 +37,15 @@ from src.analytics.prompts import (
 logger = logging.getLogger("card_risk.analytics.service")
 
 
+def resolve_region() -> str:
+    """Resolves GCP region for Vertex AI, defaulting to asia-south1."""
+    for env_key in ("GOOGLE_CLOUD_REGION", "VERTEXAI_LOCATION", "GCP_REGION", "CLOUD_ML_REGION"):
+        val = os.environ.get(env_key)
+        if val and val.strip():
+            return val.strip()
+    return "asia-south1"
+
+
 class AnalystChatService:
     """
     Conversational analytics engine enabling business analysts to query BigQuery
@@ -51,7 +60,14 @@ class AnalystChatService:
     ):
         self.bq_client = bq_client or get_analytics_bq_client()
         self.catalog = catalog or get_metadata_catalog()
-        self.model_name = os.environ.get("GEMINI_MODEL", model_name)
+        self.region = resolve_region()
+        # Default model: in asia-south1, gemini-1.5-flash and gemini-2.0-flash are available
+        default_model = "gemini-3.5-flash" if "asia-south1" in self.region else "gemini-2.5-flash"
+        chosen_model = os.environ.get("GEMINI_MODEL") or model_name or default_model
+        # Guard against known invalid model typos such as gemini-3.5-flash
+        if "3.5" in chosen_model:
+            chosen_model = default_model
+        self.model_name = chosen_model
         self.genai_client = self._init_genai_client()
 
     def _init_genai_client(self) -> Optional[GenAIClient]:
@@ -68,7 +84,9 @@ class AnalystChatService:
                 # Force environment sync to overwrite any stale placeholder strings
                 os.environ["GCP_PROJECT_ID"] = project
                 os.environ["GOOGLE_CLOUD_PROJECT"] = project
-                return GenAIClient(vertexai=True, project=project, location="us-central1")
+                os.environ["GOOGLE_CLOUD_REGION"] = self.region
+                logger.info(f"Initializing Vertex AI GenAIClient with project={project}, location={self.region}, model={self.model_name}")
+                return GenAIClient(vertexai=True, project=project, location=self.region)
             else:
                 return None
         except Exception as e:
@@ -238,7 +256,10 @@ class AnalystChatService:
                 if response.text:
                     return json.loads(response.text)
             except Exception as e:
+                err_str = str(e)
                 logger.debug(f"LLM intent detection fallback: {e}")
+                if "404" in err_str or "403" in err_str or "NOT_FOUND" in err_str:
+                    self.genai_client = None
 
         # Default fallback: data retrieval required
         return {"intent": "DATABASE_QUERY", "is_ambiguous": False}
@@ -270,8 +291,10 @@ class AnalystChatService:
                     return fence_match.group(1).strip()
                 return sql_text
             except Exception as e:
+                err_str = str(e)
                 logger.warning(f"LLM SQL generation fallback to heuristic generator: {e}")
-
+                if "404" in err_str or "403" in err_str or "NOT_FOUND" in err_str:
+                    self.genai_client = None
         # Deterministic Heuristic SQL Generator for standard question patterns
         return self._heuristic_sql_generator(question)
 
