@@ -216,9 +216,52 @@
     .evidence-item:last-child { padding-bottom: 0; }
     .evidence-item p { margin-bottom: 4px; }
     .evidence-meta { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; font-family: var(--mono); }
+
+    /* AI Analyst Chatbot Styles */
+    .chat-layout { display: flex; flex-direction: column; gap: 16px; }
+    .chat-card { background: white; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; flex-direction: column; min-height: 580px; }
+    .chat-header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; background: #fafafa; }
+    .chat-header-title { font-size: 14px; font-weight: 650; color: #0f172a; margin: 0; }
+    .chat-header-status { font-size: 12px; color: #047857; display: flex; align-items: center; gap: 6px; }
+    .chat-header-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #10b981; }
+    .chat-stream { flex: 1; padding: 20px; overflow-y: auto; max-height: 600px; display: flex; flex-direction: column; gap: 16px; background: #fdfdfd; }
+    .chat-msg { display: flex; flex-direction: column; max-width: 90%; gap: 6px; animation: fadeIn .2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .chat-msg-user { align-self: flex-end; background: #0284c7; color: white; padding: 10px 16px; border-radius: 14px 14px 2px 14px; font-size: 13.5px; line-height: 1.45; }
+    .chat-msg-assistant { align-self: flex-start; width: 100%; max-width: 95%; background: white; border: 1px solid #e2e8f0; border-radius: 14px 14px 14px 2px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+    .chat-summary-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+    .chat-summary-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #166534; letter-spacing: .04em; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+    .chat-summary-text { font-size: 13.5px; color: #14532d; margin: 0; line-height: 1.5; }
+    .chat-highlights { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    .chat-highlight-badge { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 550; color: #334155; }
+    .chat-table-container { margin: 12px 0; border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; max-height: 320px; }
+    .chat-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .chat-table th { background: #f8fafc; position: sticky; top: 0; z-index: 2; padding: 8px 12px; }
+    .chat-table td { padding: 7px 12px; border-bottom: 1px solid var(--line-subtle); }
+    .chat-sql-accordion { margin-top: 10px; border: 1px solid #e2e8f0; border-radius: 6px; background: #0f172a; color: #f8fafc; font-family: var(--mono); font-size: 12px; overflow: hidden; }
+    .chat-sql-summary { padding: 8px 12px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; background: #1e293b; color: #94a3b8; font-weight: 600; font-family: var(--font); font-size: 12px; user-select: none; }
+    .chat-sql-summary:hover { color: #f8fafc; background: #334155; }
+    .chat-sql-code { padding: 12px; margin: 0; white-space: pre-wrap; word-break: break-all; color: #38bdf8; font-size: 11.5px; max-height: 200px; overflow-y: auto; }
+    .chat-meta-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 10px; font-size: 11.5px; color: var(--muted); border-top: 1px solid #f1f5f9; padding-top: 8px; }
+    .chat-meta-tag { display: inline-flex; align-items: center; gap: 4px; }
+    .chat-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px; background: #fafafa; border-bottom: 1px solid var(--line); }
+    .chat-chip { background: white; border: 1px solid #cbd5e1; border-radius: 16px; padding: 4px 12px; font-size: 12px; color: #334155; cursor: pointer; transition: all .15s; }
+    .chat-chip:hover { border-color: var(--primary); color: var(--primary); background: #f0f9ff; }
+    .chat-form { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 10px; background: white; }
+    .chat-input { flex: 1; height: 40px; padding: 0 14px; font-size: 13.5px; border-radius: 8px; border: 1px solid #cbd5e1; }
+    .chat-input:focus { border-color: var(--primary); }
+    .chat-submit { height: 40px; padding: 0 20px; background: var(--primary); color: white; border: none; border-radius: 8px; font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+    .chat-submit:hover { background: var(--primary-hover); }
+    .chat-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+    .clarify-card { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; margin-top: 8px; }
+    .clarify-title { font-weight: 650; color: #92400e; font-size: 13px; margin-bottom: 8px; }
+    .clarify-options { display: flex; flex-direction: column; gap: 6px; }
+    .clarify-btn { text-align: left; background: white; border: 1px solid #fcd34d; border-radius: 6px; padding: 6px 12px; font-size: 12.5px; color: #78350f; cursor: pointer; transition: all .15s; }
+    .clarify-btn:hover { background: #fef3c7; border-color: #f59e0b; }
+
     @media print {
       body { background: white; font-size: 11pt; }
-      .topbar, .footer, .back, .print-button, #library-view, #admin-view, #review-open, #review-form { display: none !important; }
+      .topbar, .footer, .back, .print-button, #library-view, #admin-view, #analyst-view, #review-open, #review-form { display: none !important; }
       main { max-width: none; padding: 0; }
       .report-layout { display: block; }
       .panel { box-shadow: none; margin-bottom: 12px; break-inside: avoid; }
@@ -236,6 +279,7 @@
       </a>
       <nav class="navigation" aria-label="Main navigation">
         <a id="reports-nav" class="button" href="#">Reports</a>
+        <a id="analyst-nav" class="button" href="#analyst">AI Analyst Assistant</a>
         <a id="admin-nav" class="button" href="#admin">Admin Panel</a>
       </nav>
     </div>
@@ -344,6 +388,61 @@
         </div>
       </div>
       <p class="side-note">Missing historical metrics are shown as Not recorded. * indicates a partial token subtotal. This panel uses the dashboard's existing access controls.</p>
+    </section>
+
+    <section id="analyst-view" aria-labelledby="analyst-title" hidden>
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">Conversational Analytics</p>
+          <h1 id="analyst-title">AI Analyst Assistant</h1>
+          <p class="muted">Ask natural language business questions across BigQuery Medallion data (Bronze, Silver, Gold).</p>
+        </div>
+        <button id="clear-chat" class="button" type="button">↻ <span>Clear Conversation</span></button>
+      </div>
+
+      <div class="chat-layout">
+        <div class="chat-card">
+          <div class="chat-header">
+            <h2 class="chat-header-title">Analyst Intelligence Terminal</h2>
+            <div class="chat-header-status">Read-Only BigQuery Connected</div>
+          </div>
+
+          <div class="chat-chips" id="prompt-suggestions">
+            <span class="chat-chip" data-q="Give me all details of customer CUST_0001">Customer CUST_0001 details</span>
+            <span class="chat-chip" data-q="Show the top 10 customers by revenue this month">Top 10 customers by revenue</span>
+            <span class="chat-chip" data-q="Which customers made purchases in the last 30 days?">Purchases in last 30 days</span>
+            <span class="chat-chip" data-q="Show all policies associated with customer CUST_0001">Policies for customer CUST_0001</span>
+            <span class="chat-chip" data-q="What is the churn rate for last quarter?">Churn &amp; dispute rate</span>
+            <span class="chat-chip" data-q="Show revenue for ABC">Show revenue for ABC (Clarification)</span>
+            <span class="chat-chip" data-q="What questions can I ask?">Platform Capabilities</span>
+          </div>
+
+          <div class="chat-stream" id="chat-stream">
+            <div class="chat-msg chat-msg-assistant">
+              <div class="chat-summary-box">
+                <div class="chat-summary-title">
+                  <span>💡 Welcome to Card Risk Analyst Assistant</span>
+                </div>
+                <p class="chat-summary-text">
+                  I can analyze credit card risk, customer profiles, spending habits, repayment velocity, and benchmark fraud alerts (R1-R4) using BigQuery. Ask me any question in plain English or click a suggested prompt above!
+                </p>
+              </div>
+              <div class="chat-highlights">
+                <span class="chat-highlight-badge">🔒 100% Read-Only Protected</span>
+                <span class="chat-highlight-badge">⚡ Real-time BigQuery Execution</span>
+                <span class="chat-highlight-badge">📊 Tabular + Executive Summary</span>
+              </div>
+            </div>
+          </div>
+
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" class="chat-input" type="text" placeholder="Ask a business question... (e.g. 'Show top 10 customers by revenue this month')" autocomplete="off" required>
+            <button id="chat-submit" class="chat-submit" type="submit">
+              <span>Ask Assistant</span>
+            </button>
+          </form>
+        </div>
+      </div>
     </section>
 
     <section id="report-view" aria-labelledby="report-title" hidden>
@@ -980,10 +1079,26 @@
     }
 
     function navigate() {
+      const isAnalyst = location.hash === "#analyst";
       const isAdmin = location.hash === "#admin" || location.hash.startsWith("#admin/");
+      const isReport = !isAdmin && !isAnalyst;
+
+      $("analyst-view").hidden = !isAnalyst;
       $("admin-view").hidden = !isAdmin;
+      $("analyst-nav").toggleAttribute("aria-current", isAnalyst);
       $("admin-nav").toggleAttribute("aria-current", isAdmin);
-      $("reports-nav").toggleAttribute("aria-current", !isAdmin);
+      $("reports-nav").toggleAttribute("aria-current", isReport);
+
+      if (isAnalyst) {
+        $("analyst-nav").setAttribute("aria-current", "page");
+        detailRequest++;
+        adminRequest++;
+        $("library-view").hidden = true;
+        $("report-view").hidden = true;
+        $("chat-input").focus();
+        return;
+      }
+
       if (isAdmin) {
         $("admin-nav").setAttribute("aria-current", "page");
         detailRequest++;
@@ -1100,6 +1215,175 @@
     $("admin-next").addEventListener("click", () => {
       if (adminNextOffset !== null) loadAdmin(adminNextOffset);
     });
+
+    // =========================================================================
+    // AI Analyst Chatbot Client Handlers
+    // =========================================================================
+    async function askAnalyst(questionText) {
+      const q = (questionText || "").trim();
+      if (!q) return;
+
+      const stream = $("chat-stream");
+      const submitBtn = $("chat-submit");
+      const inputField = $("chat-input");
+
+      // Append user message
+      const userBubble = element("div", q, "chat-msg chat-msg-user");
+      stream.append(userBubble);
+      inputField.value = "";
+      submitBtn.disabled = true;
+
+      // Append temporary loading placeholder
+      const loadingBubble = element("div", null, "chat-msg chat-msg-assistant");
+      loadingBubble.innerHTML = `<div class="chat-summary-box" style="background:#f8fafc; border-color:#e2e8f0;">
+        <div class="chat-summary-title" style="color:#0284c7;">Analyzing Intent &amp; Running BigQuery Query...</div>
+        <p class="chat-summary-text" style="color:#64748b;">Evaluating schema and compiling safe read-only SQL...</p>
+      </div>`;
+      stream.append(loadingBubble);
+      stream.scrollTop = stream.scrollHeight;
+
+      try {
+        const resp = await fetch("/api/analyst/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: q, include_sql: true, max_rows: 50 })
+        });
+        const data = await resp.json();
+        loadingBubble.remove();
+
+        const assistantCard = element("div", null, "chat-msg chat-msg-assistant");
+
+        // 1. Clarification Handling
+        if (data.status === "CLARIFICATION_NEEDED") {
+          const clarifyBox = element("div", null, "clarify-card");
+          clarifyBox.append(element("div", data.business_summary || "Clarification needed", "clarify-title"));
+          if (Array.isArray(data.clarification_options) && data.clarification_options.length) {
+            const optsContainer = element("div", null, "clarify-options");
+            data.clarification_options.forEach(opt => {
+              const btn = element("button", `${opt.label}: ${opt.description || opt.value}`, "clarify-btn");
+              btn.type = "button";
+              btn.addEventListener("click", () => askAnalyst(opt.value));
+              optsContainer.append(btn);
+            });
+            clarifyBox.append(optsContainer);
+          }
+          assistantCard.append(clarifyBox);
+        }
+        // 2. Direct Response or Success
+        else {
+          const summaryBox = element("div", null, "chat-summary-box");
+          if (data.status === "ERROR") {
+            summaryBox.style.background = "#fef2f2";
+            summaryBox.style.borderColor = "#fecaca";
+            summaryBox.append(element("div", "❌ Query Safety / Execution Error", "chat-summary-title", { style: "color:#b91c1c;" }));
+            summaryBox.append(element("p", data.error_message || data.business_summary, "chat-summary-text", { style: "color:#991b1b;" }));
+          } else {
+            summaryBox.append(element("div", "💼 Business Summary", "chat-summary-title"));
+            summaryBox.append(element("p", data.business_summary, "chat-summary-text"));
+          }
+          assistantCard.append(summaryBox);
+
+          // Result Highlights
+          if (Array.isArray(data.result_highlights) && data.result_highlights.length) {
+            const highlightsWrap = element("div", null, "chat-highlights");
+            data.result_highlights.forEach(h => {
+              highlightsWrap.append(element("span", h, "chat-highlight-badge"));
+            });
+            assistantCard.append(highlightsWrap);
+          }
+
+          // Detailed Data Table
+          if (Array.isArray(data.detailed_data) && data.detailed_data.length > 0) {
+            const tableWrap = element("div", null, "chat-table-container");
+            const tbl = element("table", null, "chat-table");
+            const thead = element("thead");
+            const trHead = element("tr");
+            const cols = data.data_columns || Object.keys(data.detailed_data[0]);
+            cols.forEach(col => trHead.append(element("th", col)));
+            thead.append(trHead);
+            tbl.append(thead);
+
+            const tbody = element("tbody");
+            data.detailed_data.slice(0, 25).forEach(row => {
+              const tr = element("tr");
+              cols.forEach(col => {
+                let cellVal = row[col];
+                if (typeof cellVal === "number") cellVal = cellVal.toLocaleString("en-IN");
+                else if (typeof cellVal === "object" && cellVal !== null) cellVal = JSON.stringify(cellVal);
+                tr.append(element("td", String(cellVal !== undefined && cellVal !== null ? cellVal : "-")));
+              });
+              tbody.append(tr);
+            });
+            tbl.append(tbody);
+            tableWrap.append(tbl);
+            assistantCard.append(tableWrap);
+            if (data.detailed_data.length > 25) {
+              assistantCard.append(element("small", `Showing first 25 of ${data.detailed_data.length} rows returned.`, "side-note"));
+            }
+          }
+
+          // Collapsible SQL Accordion
+          if (data.generated_sql) {
+            const accordion = element("details", null, "chat-sql-accordion");
+            const summary = element("summary", null, "chat-sql-summary");
+            summary.innerHTML = `<span>🔍 Generated BigQuery SQL</span><span style="font-size:11px; color:#38bdf8;">✔ Read-Only Validated</span>`;
+            const pre = element("pre", data.generated_sql, "chat-sql-code");
+            accordion.append(summary, pre);
+            assistantCard.append(accordion);
+          }
+
+          // Metadata stats
+          const metaBar = element("div", null, "chat-meta-bar");
+          metaBar.append(element("span", `⏱ ${data.execution_time_ms} ms`, "chat-meta-tag"));
+          if (data.rows_count !== undefined) metaBar.append(element("span", `📋 ${data.rows_count} rows`, "chat-meta-tag"));
+          if (data.tables_accessed && data.tables_accessed.length) {
+            metaBar.append(element("span", `🗄 Tables: ${data.tables_accessed.join(", ")}`, "chat-meta-tag"));
+          }
+          if (data.bytes_processed) {
+            const mb = (data.bytes_processed / (1024 * 1024)).toFixed(2);
+            metaBar.append(element("span", `💾 ${mb} MB scanned`, "chat-meta-tag"));
+          }
+          assistantCard.append(metaBar);
+        }
+
+        stream.append(assistantCard);
+      } catch (err) {
+        loadingBubble.remove();
+        const errCard = element("div", null, "chat-msg chat-msg-assistant");
+        errCard.innerHTML = `<div class="chat-summary-box" style="background:#fef2f2; border-color:#fecaca;">
+          <div class="chat-summary-title" style="color:#b91c1c;">Connection Error</div>
+          <p class="chat-summary-text" style="color:#991b1b;">Failed to reach analytics assistant: ${err.message}</p>
+        </div>`;
+        stream.append(errCard);
+      } finally {
+        submitBtn.disabled = false;
+        stream.scrollTop = stream.scrollHeight;
+        inputField.focus();
+      }
+    }
+
+    $("chat-form").addEventListener("submit", e => {
+      e.preventDefault();
+      askAnalyst($("chat-input").value);
+    });
+
+    $("prompt-suggestions").addEventListener("click", e => {
+      const chip = e.target.closest(".chat-chip");
+      if (chip && chip.dataset.q) {
+        askAnalyst(chip.dataset.q);
+      }
+    });
+
+    $("clear-chat").addEventListener("click", () => {
+      const stream = $("chat-stream");
+      stream.innerHTML = `<div class="chat-msg chat-msg-assistant">
+        <div class="chat-summary-box">
+          <div class="chat-summary-title"><span>💡 Conversation Cleared</span></div>
+          <p class="chat-summary-text">Ready for your next business question across BigQuery lakehouse tables.</p>
+        </div>
+      </div>`;
+    });
+
     window.addEventListener("hashchange", navigate);
     navigate();
   </script>

@@ -27,6 +27,41 @@ TRANSIENT_BQ_EXCEPTIONS = (
 )
 
 
+def resolve_project_id(explicit_id: Optional[str] = None) -> Optional[str]:
+    """Resolves GCP project ID, filtering out unreplaced placeholders and querying default credentials."""
+    candidates = [
+        explicit_id,
+        os.environ.get("GCP_PROJECT_ID"),
+        os.environ.get("GOOGLE_CLOUD_PROJECT"),
+        os.environ.get("GCLOUD_PROJECT"),
+    ]
+    resolved = None
+    for c in candidates:
+        if c:
+            clean = c.strip().strip('"\'')
+            if clean and clean.lower() not in ("your_gcp_project_id", "your-gcp-project-id", "unset", "none"):
+                resolved = clean
+                break
+
+    if not resolved:
+        try:
+            from google.cloud import bigquery
+            bq_client = bigquery.Client()
+            client_project = bq_client.project
+            if client_project and client_project.lower() not in ("your_gcp_project_id", "your-gcp-project-id", "unset", "none"):
+                resolved = client_project
+        except Exception:
+            pass
+
+    if resolved:
+        # Keep os.environ in sync so downstream Google libraries (google.genai, vertexai)
+        # do not pick up stale or placeholder project IDs.
+        os.environ["GCP_PROJECT_ID"] = resolved
+        os.environ["GOOGLE_CLOUD_PROJECT"] = resolved
+
+    return resolved
+
+
 class BigQueryWarehouseClient:
     """
     Standard BigQuery client for Card Risk Tracker.
@@ -35,10 +70,12 @@ class BigQueryWarehouseClient:
     """
 
     def __init__(self, project_id: Optional[str] = None):
-        self.project_id = project_id or os.environ.get("GCP_PROJECT_ID")
+        self.project_id = resolve_project_id(project_id)
         self.ist_tz = IST
         try:
             self.client = bigquery.Client(project=self.project_id) if self.project_id else bigquery.Client()
+            if self.client:
+                self.project_id = self.client.project
         except Exception as e:
             logger.error(f"Failed to initialize BigQuery client: {e}")
             self.client = None

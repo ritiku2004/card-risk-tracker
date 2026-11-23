@@ -22,6 +22,14 @@ from src.warehouse.bq_client import get_bq_client
 from src.pipeline.orchestrator import PipelineOrchestrator
 from src.pipeline.watermark_service import WatermarkService
 from src.agents.orchestration.runner import ensure_agent_runs_table
+from src.analytics import (
+    AnalystChatRequest,
+    AnalystChatResponse,
+    get_analyst_service,
+    get_analytics_bq_client,
+    get_metadata_catalog,
+    SQLSafetyValidator,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.ui.app")
@@ -539,6 +547,68 @@ async def trigger_master_pipeline(req: Optional[TriggerRequest] = None):
     except Exception as e:
         logger.error(f"End-to-end execution error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==============================================================================
+# AI Analyst Chatbot Endpoints
+# ==============================================================================
+
+class ValidateSqlRequest(BaseModel):
+    sql: str = Field(min_length=1, max_length=5000)
+    request_limit: Optional[int] = Field(default=100, ge=1, le=500)
+
+
+@app.post("/api/analyst/chat", response_model=AnalystChatResponse)
+def analyst_chat(request: AnalystChatRequest) -> AnalystChatResponse:
+    """
+    Conversational analytics endpoint for business analysts.
+    Understands questions in natural language, performs intent/ambiguity detection,
+    generates BigQuery SQL, executes via dedicated read-only client,
+    and returns business-friendly summaries and data highlights.
+    """
+    try:
+        service = get_analyst_service()
+        response = service.process_question(request)
+        return response
+    except Exception as e:
+        logger.exception("Error processing analyst chat question")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/analyst/catalog")
+def get_analyst_catalog():
+    """Returns available tables, schemas, and descriptions for table awareness."""
+    try:
+        catalog = get_metadata_catalog()
+        tables_data = [t.model_dump() for t in catalog.tables.values()]
+        return JSONResponse(content={"tables": tables_data})
+    except Exception as e:
+        logger.exception("Error loading analyst catalog")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/analyst/history")
+def get_analyst_history(limit: int = Query(50, ge=1, le=100)):
+    """Returns observability logs of recent analyst queries with PII masked."""
+    try:
+        client = get_analytics_bq_client()
+        metrics = client.get_audit_history(limit=limit)
+        return JSONResponse(content={"history": [m.model_dump() for m in metrics]})
+    except Exception as e:
+        logger.exception("Error retrieving analyst query history")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/analyst/validate-sql")
+def validate_analyst_sql(request: ValidateSqlRequest):
+    """Validates query safety and reports allowed vs forbidden operations."""
+    try:
+        validator = SQLSafetyValidator()
+        res = validator.validate(request.sql, request_limit=request.request_limit or 100)
+        return JSONResponse(content=res.model_dump())
+    except Exception as e:
+        logger.exception("Error validating SQL")
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 if __name__ == "__main__":
