@@ -84,7 +84,7 @@ entities AS (
   SELECT 'account_events', 'card_silver.account_events', 'customer_profile' UNION ALL
   SELECT 'notes_raw', 'card_silver.notes', 'support_audit_mart' UNION ALL
   SELECT 'cards', 'card_silver.cards', 'customer_card_mart' UNION ALL
-  SELECT 'customer_contact', 'card_silver.customer_contact', 'customer_profile_context' UNION ALL
+  SELECT 'customer_contact', 'card_silver.customer_contact', 'customer_profile_context'
 ),
 
 -- Bronze rows and duplicates per entity
