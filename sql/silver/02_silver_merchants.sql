@@ -55,23 +55,6 @@ WHERE rn = 1
     OR parsed_onboarded_date IS NULL
   );
 
--- STEP 2: CREATE CLEAN SILVER MERCHANTS TABLE (DDL WITH PRIMARY KEY)
-CREATE TABLE IF NOT EXISTS `card_silver.merchants` (
-  merchant_id STRING NOT NULL OPTIONS(description = 'Unique standardized merchant identifier'),
-  merchant_name STRING NOT NULL OPTIONS(description = 'Cleaned merchant trade name'),
-  category STRING NOT NULL OPTIONS(description = 'Merchant business category (e.g. Dining, Electronics, Travel)'),
-  merchant_type STRING NOT NULL OPTIONS(description = 'Merchant tier or operating status (e.g. HIGH_RISK, STANDARD)'),
-  city STRING NOT NULL OPTIONS(description = 'Standardized 3-letter city code where merchant operates, foreign key to city_code'),
-  onboarded_date DATE NOT NULL OPTIONS(description = 'Calendar date merchant was accepted into network'),
-  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
-  PRIMARY KEY (merchant_id) NOT ENFORCED,
-  FOREIGN KEY (city) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
-)
-OPTIONS (
-  description = 'Clean, deduplicated merchant dimension table with standardized city codes and categories'
-);
-
 -- STEP 3: MERGE CLEAN, DEDUPLICATED RECORDS (INCREMENTAL UPSERT)
 MERGE INTO `card_silver.merchants` target
 USING (

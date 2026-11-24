@@ -90,12 +90,23 @@ def get_customer(customer_id: str) -> Dict[str, Any]:
             c.monthly_income,
             c.credit_limit,
             c.customer_since,
+            cc.date_of_birth,
+            cc.phone,
+            cc.email,
+            cc.address,
+            cc.pincode,
+            ARRAY_AGG(STRUCT(k.card_id, k.card_number_masked, k.expiry, k.card_status) IGNORE NULLS) AS cards,
             p.avg_daily_spend,
             p.cities_used,
             p.categories_used
         FROM `card_silver.customers` c
+        LEFT JOIN `card_silver.customer_contact` cc ON c.customer_id = cc.customer_id
+        LEFT JOIN `card_silver.cards` k ON c.customer_id = k.customer_id
         LEFT JOIN `card_gold.customer_profile` p ON c.customer_id = p.customer_id
         WHERE c.customer_id = @customer_id
+        GROUP BY c.customer_id, c.full_name, c.home_city, c.occupation, c.monthly_income,
+          c.credit_limit, c.customer_since, cc.date_of_birth, cc.phone, cc.email,
+          cc.address, cc.pincode, p.avg_daily_spend, p.cities_used, p.categories_used
         LIMIT 1
         """
         params = [bigquery.ScalarQueryParameter("customer_id", "STRING", clean_cid)]

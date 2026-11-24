@@ -17,21 +17,6 @@ FROM FILES (
   skip_leading_rows = 1
 );
 
-CREATE TABLE IF NOT EXISTS `card_bronze.card_repayments` (
-  repayment_id STRING OPTIONS(description = 'Raw repayment identifier from source file'),
-  customer_id STRING OPTIONS(description = 'Raw customer cardholder identifier receiving repayment'),
-  paid_at STRING OPTIONS(description = 'Raw unparsed payment processing timestamp string'),
-  amount STRING OPTIONS(description = 'Raw unparsed payment credit amount string'),
-  method STRING OPTIONS(description = 'Raw payment method string (e.g. CASH, TRANSFER)'),
-  payer_name STRING OPTIONS(description = 'Raw name of person or entity making card payment'),
-  source_file STRING OPTIONS(description = 'Name of source CSV file in Cloud Storage'),
-  batch_id STRING OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME OPTIONS(description = 'Ingestion timestamp in Indian Standard Time (Asia/Kolkata)')
-)
-OPTIONS (
-  description = 'Raw card repayments ingestion table storing untouched records from card_repayments.csv'
-);
-
 DELETE FROM `card_bronze.card_repayments` WHERE batch_id = @batch_id;
 
 INSERT INTO `card_bronze.card_repayments` (

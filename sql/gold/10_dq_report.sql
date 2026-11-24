@@ -82,7 +82,9 @@ entities AS (
   SELECT 'card_repayments', 'card_silver.card_repayments', 'monthly_card_summary, alerts (R4)' UNION ALL
   SELECT 'disputes', 'card_silver.disputes', 'merchant_fraud_links, alerts (R3)' UNION ALL
   SELECT 'account_events', 'card_silver.account_events', 'customer_profile' UNION ALL
-  SELECT 'notes_raw', 'card_silver.notes', 'support_audit_mart'
+  SELECT 'notes_raw', 'card_silver.notes', 'support_audit_mart' UNION ALL
+  SELECT 'cards', 'card_silver.cards', 'customer_card_mart' UNION ALL
+  SELECT 'customer_contact', 'card_silver.customer_contact', 'customer_profile_context' UNION ALL
 ),
 
 -- Bronze rows and duplicates per entity
@@ -128,6 +130,18 @@ bronze_metrics AS (
     SELECT ROW_NUMBER() OVER(PARTITION BY COALESCE(NULLIF(TRIM(file_name), ''), GENERATE_UUID()) ORDER BY load_timestamp DESC) AS rn
     FROM `card_bronze.notes_raw` WHERE batch_id = (SELECT active_batch_id FROM target_batch)
   )
+  UNION ALL
+  SELECT 'cards', COUNT(*), COUNTIF(rn > 1)
+  FROM (
+    SELECT ROW_NUMBER() OVER(PARTITION BY COALESCE(NULLIF(TRIM(card_id), ''), GENERATE_UUID()) ORDER BY load_timestamp DESC) AS rn
+    FROM `card_bronze.cards` WHERE batch_id = (SELECT active_batch_id FROM target_batch)
+  )
+  UNION ALL
+  SELECT 'customer_contact', COUNT(*), COUNTIF(rn > 1)
+  FROM (
+    SELECT ROW_NUMBER() OVER(PARTITION BY COALESCE(NULLIF(TRIM(customer_id), ''), GENERATE_UUID()) ORDER BY load_timestamp DESC) AS rn
+    FROM `card_bronze.customer_contact` WHERE batch_id = (SELECT active_batch_id FROM target_batch)
+  )
 ),
 
 -- Silver row counts per entity
@@ -138,7 +152,9 @@ silver_metrics AS (
   SELECT 'card_repayments', COUNT(*) FROM `card_silver.card_repayments` WHERE batch_id = (SELECT active_batch_id FROM target_batch) UNION ALL
   SELECT 'disputes', COUNT(*) FROM `card_silver.disputes` WHERE batch_id = (SELECT active_batch_id FROM target_batch) UNION ALL
   SELECT 'account_events', COUNT(*) FROM `card_silver.account_events` WHERE batch_id = (SELECT active_batch_id FROM target_batch) UNION ALL
-  SELECT 'notes_raw', COUNT(*) FROM `card_silver.notes` WHERE batch_id = (SELECT active_batch_id FROM target_batch)
+  SELECT 'notes_raw', COUNT(*) FROM `card_silver.notes` WHERE batch_id = (SELECT active_batch_id FROM target_batch) UNION ALL
+  SELECT 'cards', COUNT(*) FROM `card_silver.cards` WHERE batch_id = (SELECT active_batch_id FROM target_batch) UNION ALL
+  SELECT 'customer_contact', COUNT(*) FROM `card_silver.customer_contact` WHERE batch_id = (SELECT active_batch_id FROM target_batch)
 ),
 
 -- Rejection counts and formatted reason summary per entity
@@ -192,6 +208,16 @@ gold_metrics AS (
   SELECT 
     'notes_raw',
     (SELECT COUNT(*) FROM `card_silver.notes` WHERE batch_id = (SELECT active_batch_id FROM target_batch)),
+    0
+  UNION ALL
+  SELECT
+    'cards',
+    (SELECT COUNT(DISTINCT card_id) FROM `card_silver.cards` WHERE batch_id = (SELECT active_batch_id FROM target_batch)),
+    0
+  UNION ALL
+  SELECT
+    'customer_contact',
+    (SELECT COUNT(DISTINCT customer_id) FROM `card_silver.customer_contact` WHERE batch_id = (SELECT active_batch_id FROM target_batch)),
     0
 )
 

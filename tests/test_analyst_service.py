@@ -5,7 +5,9 @@ SQL generation, read-only execution, and business result synthesis.
 """
 
 import pytest
-from src.analytics.models import AnalystChatRequest
+from unittest.mock import MagicMock
+from pydantic import ValidationError
+from src.analytics.models import AnalystChatRequest, ConversationMessage
 from src.analytics.service import AnalystChatService
 from src.analytics.client import AnalyticsBigQueryClient
 from src.analytics.catalog import MetadataCatalog
@@ -81,6 +83,40 @@ def test_purchases_last_30_days_query(service):
     assert resp.status == "SUCCESS"
     assert "card_silver.card_transactions" in resp.generated_sql
     assert "30 DAY" in resp.generated_sql or "txn_timestamp" in resp.generated_sql
+
+
+def test_customer_transaction_query_uses_physical_txn_id_column(service):
+    req = AnalystChatRequest(question="Get me all transactions for customer C1003")
+    resp = service.process_question(req)
+
+    assert resp.status == "SUCCESS"
+    assert "t.txn_id" in resp.generated_sql
+    assert "t.transaction_id" not in resp.generated_sql
+
+
+def test_request_limits_conversation_history_to_ten_messages():
+    history = [
+        ConversationMessage(role="user", content=f"Question {index}")
+        for index in range(11)
+    ]
+
+    with pytest.raises(ValidationError):
+        AnalystChatRequest(question="Follow-up", conversation_history=history)
+
+
+def test_sql_generation_receives_recent_conversation(service):
+    service.genai_client = MagicMock()
+    service.genai_client.models.generate_content.return_value.text = (
+        "```sql\nSELECT customer_id FROM `card_silver.customers` LIMIT 1\n```"
+    )
+    history = "User: Show me customer C1003\nAssistant: Customer details retrieved."
+
+    sql = service._generate_sql("What about transactions?", "schema context", history)
+
+    prompt = service.genai_client.models.generate_content.call_args.kwargs["contents"]
+    assert history in prompt
+    assert "What about transactions?" in prompt
+    assert "card_silver.customers" in sql
 
 
 def test_policies_associated_with_customer_query(service):

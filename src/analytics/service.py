@@ -21,6 +21,7 @@ from src.core.warehouse import resolve_project_id
 from src.analytics.models import (
     AnalystChatRequest,
     AnalystChatResponse,
+    ConversationMessage,
     ClarificationOption,
     SQLValidationResult,
     QueryExecutionMetric,
@@ -37,6 +38,15 @@ from src.analytics.prompts import (
 logger = logging.getLogger("card_risk.analytics.service")
 
 
+def resolve_region() -> str:
+    """Resolves GCP region for Vertex AI, defaulting to asia-south1."""
+    for env_key in ("GOOGLE_CLOUD_REGION", "VERTEXAI_LOCATION", "GCP_REGION", "CLOUD_ML_REGION"):
+        val = os.environ.get(env_key)
+        if val and val.strip():
+            return val.strip()
+    return "asia-south1"
+
+
 class AnalystChatService:
     """
     Conversational analytics engine enabling business analysts to query BigQuery
@@ -51,7 +61,15 @@ class AnalystChatService:
     ):
         self.bq_client = bq_client or get_analytics_bq_client()
         self.catalog = catalog or get_metadata_catalog()
-        self.model_name = os.environ.get("GEMINI_MODEL", model_name)
+        self.catalog.load_from_bigquery(client=self.bq_client.warehouse_client)
+        self.region = resolve_region()
+        # Default model: in asia-south1, gemini-1.5-flash and gemini-2.0-flash are available
+        default_model = "gemini-3.5-flash" if "asia-south1" in self.region else "gemini-2.5-flash"
+        chosen_model = os.environ.get("GEMINI_MODEL") or model_name or default_model
+        # Guard against known invalid model typos such as gemini-3.5-flash
+        if "3.5" in chosen_model:
+            chosen_model = default_model
+        self.model_name = chosen_model
         self.genai_client = self._init_genai_client()
 
     def _init_genai_client(self) -> Optional[GenAIClient]:
@@ -68,7 +86,9 @@ class AnalystChatService:
                 # Force environment sync to overwrite any stale placeholder strings
                 os.environ["GCP_PROJECT_ID"] = project
                 os.environ["GOOGLE_CLOUD_PROJECT"] = project
-                return GenAIClient(vertexai=True, project=project, location="us-central1")
+                os.environ["GOOGLE_CLOUD_REGION"] = self.region
+                logger.info(f"Initializing Vertex AI GenAIClient with project={project}, location={self.region}, model={self.model_name}")
+                return GenAIClient(vertexai=True, project=project, location=self.region)
             else:
                 return None
         except Exception as e:
@@ -81,9 +101,10 @@ class AnalystChatService:
         """
         start_time = time.perf_counter()
         question = request.question.strip()
+        conversation_context = self._format_conversation_history(request.conversation_history)
 
         # Step 1: Intent & Ambiguity Detection
-        intent_info = self._detect_intent(question)
+        intent_info = self._detect_intent(question, conversation_context)
         intent = intent_info.get("intent", "DATABASE_QUERY")
 
         # Step 2: Handle Clarification
@@ -124,17 +145,35 @@ class AnalystChatService:
             schema_context = self.catalog.get_schema_prompt_context(question)
 
             # 4b. Generate BigQuery SQL
-            generated_sql = self._generate_sql(question, schema_context)
+            generated_sql = self._generate_sql(question, schema_context, conversation_context)
 
-            # 4c. Validate and Execute query via dedicated read-only client
-            rows, validation, metric = self.bq_client.execute_readonly_query(
-                sql=generated_sql,
-                user_question=question,
-                request_limit=request.max_rows or 100,
-            )
+            # 4c. Validate and Execute query via dedicated read-only client with self-healing retry
+            try:
+                rows, validation, metric = self.bq_client.execute_readonly_query(
+                    sql=generated_sql,
+                    user_question=question,
+                    request_limit=request.max_rows or 100,
+                )
+            except Exception as exec_err:
+                err_msg = str(exec_err)
+                logger.warning(f"Initial query failed: {err_msg}. Attempting self-healing...")
+                healed_sql = self._heal_sql_query(
+                    generated_sql, err_msg, schema_context, question, conversation_context
+                )
+                if healed_sql and healed_sql.strip() != generated_sql.strip():
+                    logger.info(f"Retrying with self-healed SQL:\n{healed_sql}")
+                    rows, validation, metric = self.bq_client.execute_readonly_query(
+                        sql=healed_sql,
+                        user_question=question,
+                        request_limit=request.max_rows or 100,
+                    )
+                else:
+                    raise exec_err
 
             # 4d. Synthesize Business Summary & Highlights
-            synthesis = self._synthesize_results(question, validation.sanitized_sql, rows)
+            synthesis = self._synthesize_results(
+                question, validation.sanitized_sql, rows, conversation_context
+            )
 
             # Extract distinct column names from rows
             data_cols = list(rows[0].keys()) if rows else []
@@ -178,7 +217,12 @@ class AnalystChatService:
                 execution_time_ms=total_ms,
             )
 
-    def _detect_intent(self, question: str) -> Dict[str, Any]:
+    @staticmethod
+    def _format_conversation_history(history: List[ConversationMessage]) -> str:
+        """Formats the bounded prior conversation for model prompts."""
+        return "\n".join(f"{message.role.title()}: {message.content}" for message in history[-10:])
+
+    def _detect_intent(self, question: str, conversation_context: str = "") -> Dict[str, Any]:
         """
         Classifies intent and checks for ambiguity.
         """
@@ -228,7 +272,12 @@ class AnalystChatService:
             try:
                 response = self.genai_client.models.generate_content(
                     model=self.model_name,
-                    contents=f"Analyze this business question: '{question}'",
+                    contents=(
+                        f"Recent conversation:\n{conversation_context}\n\n"
+                        f"Analyze the latest business question: '{question}'"
+                        if conversation_context
+                        else f"Analyze this business question: '{question}'"
+                    ),
                     config=genai_types.GenerateContentConfig(
                         system_instruction=INTENT_DETECTION_SYSTEM_PROMPT,
                         response_mime_type="application/json",
@@ -238,12 +287,95 @@ class AnalystChatService:
                 if response.text:
                     return json.loads(response.text)
             except Exception as e:
+                err_str = str(e)
                 logger.debug(f"LLM intent detection fallback: {e}")
+                if "404" in err_str or "403" in err_str or "NOT_FOUND" in err_str:
+                    self.genai_client = None
 
         # Default fallback: data retrieval required
         return {"intent": "DATABASE_QUERY", "is_ambiguous": False}
 
-    def _generate_sql(self, question: str, schema_context: str) -> str:
+    def _sanitize_sql_columns(self, sql: str) -> str:
+        """
+        Normalizes commonly hallucinated or synonym column/table names
+        to match physical BigQuery schema definitions.
+        """
+        if not sql:
+            return sql
+        # Normalize transaction_id to txn_id
+        sql = re.sub(r"\btransaction_id\b", "txn_id", sql, flags=re.IGNORECASE)
+        # Normalize payment_method to method
+        sql = re.sub(r"\bpayment_method\b", "method", sql, flags=re.IGNORECASE)
+        # Normalize dispute_reason to reason
+        sql = re.sub(r"\bdispute_reason\b", "reason", sql, flags=re.IGNORECASE)
+        # Normalize event_timestamp to event_time
+        sql = re.sub(r"\bevent_timestamp\b", "event_time", sql, flags=re.IGNORECASE)
+        # Normalize support_notes table reference to notes
+        sql = re.sub(r"\b(?:card_silver\.)?support_notes\b", "card_silver.notes", sql, flags=re.IGNORECASE)
+        return sql
+
+    def _heal_sql_query(
+        self,
+        sql: str,
+        error_message: str,
+        schema_context: str,
+        question: str = "",
+        conversation_context: str = "",
+    ) -> Optional[str]:
+        """
+        Attempts to automatically heal an invalid BigQuery SQL query based on error feedback
+        (e.g., Unrecognized name errors) using column normalization and LLM reflection.
+        """
+        # First attempt: Rule-based column replacement
+        healed_sql = self._sanitize_sql_columns(sql)
+        if "transaction_id" in error_message or "transaction_id" in sql:
+            healed_sql = re.sub(r"\btransaction_id\b", "txn_id", healed_sql, flags=re.IGNORECASE)
+        if "payment_method" in error_message or "payment_method" in sql:
+            healed_sql = re.sub(r"\bpayment_method\b", "method", healed_sql, flags=re.IGNORECASE)
+        if "dispute_reason" in error_message or "dispute_reason" in sql:
+            healed_sql = re.sub(r"\bdispute_reason\b", "reason", healed_sql, flags=re.IGNORECASE)
+        if "event_timestamp" in error_message or "event_timestamp" in sql:
+            healed_sql = re.sub(r"\bevent_timestamp\b", "event_time", healed_sql, flags=re.IGNORECASE)
+
+        if healed_sql.strip() != sql.strip():
+            return healed_sql
+
+        # Second attempt: LLM-based reflection with error feedback
+        if self.genai_client:
+            try:
+                repair_prompt = (
+                    f"The following BigQuery SQL query failed execution with this error:\n"
+                    f"ERROR: {error_message}\n\n"
+                    f"FAILED SQL:\n```sql\n{sql}\n```\n\n"
+                    f"RECENT CONVERSATION:\n{conversation_context or '(none)'}\n\n"
+                    f"ORIGINAL USER QUESTION: {question}\n\n"
+                    f"Generate a corrected BigQuery SQL query that fixes this error. Follow all schema constraints.\n"
+                    f"Return ONLY the corrected SQL query inside a ```sql code block."
+                )
+                response = self.genai_client.models.generate_content(
+                    model=self.model_name,
+                    contents=repair_prompt,
+                    config=genai_types.GenerateContentConfig(
+                        system_instruction=SQL_GENERATION_SYSTEM_PROMPT.format(schema_context=schema_context),
+                        temperature=0.0,
+                    ),
+                )
+                fixed_text = response.text.strip()
+                fence_match = re.search(r"```(?:sql)?\s*(.*?)\s*```", fixed_text, re.DOTALL | re.IGNORECASE)
+                if fence_match:
+                    fixed_text = fence_match.group(1).strip()
+                return self._sanitize_sql_columns(fixed_text)
+            except Exception as e:
+                logger.warning(f"LLM SQL self-healing failed: {e}")
+
+        return None
+
+    def _generate_sql(
+        self,
+        question: str,
+        schema_context: str,
+        conversation_context: str = "",
+    ) -> str:
         """
         Generates BigQuery SQL from the analyst's question using Gemini,
         with a deterministic fallback generator.
@@ -252,7 +384,8 @@ class AnalystChatService:
         if self.genai_client:
             try:
                 prompt = (
-                    f"Business Question: {question}\n\n"
+                    f"Recent conversation:\n{conversation_context or '(none)'}\n\n"
+                    f"Latest business question: {question}\n\n"
                     f"Generate BigQuery SQL to answer this question. Follow all constraints."
                 )
                 response = self.genai_client.models.generate_content(
@@ -267,13 +400,18 @@ class AnalystChatService:
                 # Extract from code fence if present
                 fence_match = re.search(r"```(?:sql)?\s*(.*?)\s*```", sql_text, re.DOTALL | re.IGNORECASE)
                 if fence_match:
-                    return fence_match.group(1).strip()
-                return sql_text
+                    raw_sql = fence_match.group(1).strip()
+                else:
+                    raw_sql = sql_text
+                return self._sanitize_sql_columns(raw_sql)
             except Exception as e:
+                err_str = str(e)
                 logger.warning(f"LLM SQL generation fallback to heuristic generator: {e}")
-
+                if "404" in err_str or "403" in err_str or "NOT_FOUND" in err_str:
+                    self.genai_client = None
         # Deterministic Heuristic SQL Generator for standard question patterns
-        return self._heuristic_sql_generator(question)
+        heuristic_sql = self._heuristic_sql_generator(question)
+        return self._sanitize_sql_columns(heuristic_sql)
 
     def _heuristic_sql_generator(self, question: str) -> str:
         """
@@ -342,7 +480,7 @@ LIMIT 50"""
         # Pattern 3: Customer specific purchases or transactions
         if cust_id and any(w in q for w in ("purchase", "purchases", "transaction", "transactions", "spend", "order", "orders", "history")):
             return f"""SELECT
-    t.transaction_id,
+    t.txn_id,
     t.customer_id,
     c.full_name AS customer_name,
     t.merchant_id,
@@ -376,7 +514,7 @@ LIMIT 10"""
             if days_match:
                 days = int(days_match.group(1))
             return f"""SELECT
-    t.transaction_id,
+    t.txn_id,
     t.customer_id,
     c.full_name AS customer_name,
     t.merchant_id,
@@ -411,7 +549,13 @@ FROM `card_gold.alerts`
 ORDER BY alert_date DESC
 LIMIT 10"""
 
-    def _synthesize_results(self, question: str, sql: str, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _synthesize_results(
+        self,
+        question: str,
+        sql: str,
+        rows: List[Dict[str, Any]],
+        conversation_context: str = "",
+    ) -> Dict[str, Any]:
         """
         Synthesizes an executive business summary and key highlights from BigQuery results.
         """
@@ -420,6 +564,7 @@ LIMIT 10"""
             try:
                 sample_rows = rows[:10]
                 prompt = (
+                    f"Recent conversation:\n{conversation_context or '(none)'}\n"
                     f"User Question: {question}\n"
                     f"Executed SQL: {sql}\n"
                     f"Query Results (count={len(rows)}): {json.dumps(sample_rows, default=str)}\n\n"

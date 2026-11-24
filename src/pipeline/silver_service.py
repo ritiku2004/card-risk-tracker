@@ -14,6 +14,16 @@ from src.warehouse.bq_client import get_bq_client
 from src.pipeline.watermark_service import WatermarkService
 
 logger = logging.getLogger("card_risk.pipeline.silver")
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def resolve_sql_path(file_path: str) -> str:
+    if os.path.isabs(file_path):
+        return file_path
+    project_path = os.path.join(PROJECT_ROOT, file_path)
+    if os.path.exists(project_path):
+        return project_path
+    raise FileNotFoundError(f"Canonical SQL file not found: {file_path}")
 
 
 class SilverProcessingService:
@@ -24,142 +34,19 @@ class SilverProcessingService:
         self.watermark = WatermarkService()
 
     def ensure_silver_tables(self) -> None:
-        """Initializes Silver dataset, city reference tables, and target table DDLs."""
+        """Initializes Silver dataset and canonical reference tables from root SQL scripts."""
         self.watermark.ensure_control_tables()
-        self.bq.execute_query("CREATE SCHEMA IF NOT EXISTS `card_silver`;")
 
-        # 1. City reference tables (Master dimensional catalogs)
-        ref_path = os.path.join("src", "sql", "silver", "00_city_reference_tables.sql")
-        if not os.path.exists(ref_path):
-            ref_path = os.path.join("sql", "silver", "00_city_reference_tables.sql")
-        if os.path.exists(ref_path):
-            with open(ref_path, "r", encoding="utf-8") as f:
+        for path in (
+            os.path.join("sql", "setup", "00_create_datasets.sql"),
+            os.path.join("sql", "setup", "01_create_watermark_tables.sql"),
+            os.path.join("sql", "setup", "02_create_bronze_tables.sql"),
+            os.path.join("sql", "silver", "00_city_reference_tables.sql"),
+            os.path.join("sql", "setup", "04_create_silver_tables.sql"),
+        ):
+            resolved_path = resolve_sql_path(path)
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 self.bq.execute_query(f.read())
-
-        # 2. Rejections Table
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.rejected_records` (
-          source_table STRING NOT NULL,
-          record_key STRING,
-          reason STRING NOT NULL,
-          raw_record STRING NOT NULL,
-          batch_id STRING,
-          load_timestamp DATETIME
-        );
-        """)
-
-        # 3. Clean Target Tables DDL (CREATE TABLE IF NOT EXISTS)
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.customers` (
-          customer_id STRING NOT NULL,
-          full_name STRING NOT NULL,
-          home_city STRING NOT NULL,
-          occupation STRING,
-          monthly_income NUMERIC,
-          credit_limit NUMERIC NOT NULL,
-          customer_since DATE NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (customer_id) NOT ENFORCED,
-          FOREIGN KEY (home_city) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
-        );
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.merchants` (
-          merchant_id STRING NOT NULL,
-          merchant_name STRING NOT NULL,
-          category STRING NOT NULL,
-          merchant_type STRING NOT NULL,
-          city STRING NOT NULL,
-          onboarded_date DATE NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (merchant_id) NOT ENFORCED,
-          FOREIGN KEY (city) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
-        );
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.card_transactions` (
-          txn_id STRING NOT NULL,
-          customer_id STRING NOT NULL,
-          txn_timestamp DATETIME NOT NULL,
-          amount NUMERIC NOT NULL,
-          merchant_id STRING NOT NULL,
-          channel STRING NOT NULL,
-          txn_city STRING NOT NULL,
-          status STRING NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (txn_id) NOT ENFORCED,
-          FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED,
-          FOREIGN KEY (merchant_id) REFERENCES `card_silver.merchants`(merchant_id) NOT ENFORCED,
-          FOREIGN KEY (txn_city) REFERENCES `card_silver.city_code`(city_code) NOT ENFORCED
-        )
-        PARTITION BY DATE(txn_timestamp)
-        CLUSTER BY customer_id, merchant_id;
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.card_repayments` (
-          repayment_id STRING NOT NULL,
-          customer_id STRING NOT NULL,
-          paid_at DATETIME NOT NULL,
-          amount NUMERIC NOT NULL,
-          method STRING NOT NULL,
-          payer_name STRING NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (repayment_id) NOT ENFORCED,
-          FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED
-        )
-        PARTITION BY DATE(paid_at)
-        CLUSTER BY customer_id;
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.disputes` (
-          dispute_id STRING NOT NULL,
-          customer_id STRING NOT NULL,
-          txn_id STRING NOT NULL,
-          dispute_date DATE NOT NULL,
-          reason STRING NOT NULL,
-          status STRING NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (dispute_id) NOT ENFORCED,
-          FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED,
-          FOREIGN KEY (txn_id) REFERENCES `card_silver.card_transactions`(txn_id) NOT ENFORCED
-        );
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.account_events` (
-          event_id STRING NOT NULL,
-          customer_id STRING NOT NULL,
-          event_time DATETIME NOT NULL,
-          event_type STRING NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (event_id) NOT ENFORCED,
-          FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED
-        );
-        """)
-
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_silver.notes` (
-          note_id STRING NOT NULL,
-          customer_id STRING,
-          merchant_id STRING,
-          note_date DATE NOT NULL,
-          note_type STRING,
-          note_text STRING NOT NULL,
-          batch_id STRING NOT NULL,
-          load_timestamp DATETIME NOT NULL,
-          PRIMARY KEY (note_id) NOT ENFORCED
-        );
-        """)
 
     def resolve_latest_batch_id(self) -> Optional[str]:
         """Finds the most recent batch_id present in Bronze that needs Silver processing."""
@@ -179,6 +66,10 @@ class SilverProcessingService:
           SELECT batch_id, load_timestamp FROM `card_bronze.account_events`
           UNION ALL
           SELECT batch_id, load_timestamp FROM `card_bronze.notes_raw`
+          UNION ALL
+          SELECT batch_id, load_timestamp FROM `card_bronze.cards`
+          UNION ALL
+          SELECT batch_id, load_timestamp FROM `card_bronze.customer_contact`
         )
         WHERE batch_id IS NOT NULL AND batch_id != ''
         ORDER BY load_timestamp DESC 
@@ -193,18 +84,12 @@ class SilverProcessingService:
         return None
 
     def execute_sql_file(self, file_path: str, batch_id: str) -> None:
-        """Helper to execute an external SQL file with @batch_id parameter."""
-        resolved_path = file_path
-        if not os.path.exists(resolved_path):
-            alt_path = os.path.join("src", file_path) if not file_path.startswith("src") else file_path.replace("src" + os.sep, "")
-            if os.path.exists(alt_path):
-                resolved_path = alt_path
-
-        if os.path.exists(resolved_path):
-            with open(resolved_path, "r", encoding="utf-8") as f:
-                sql = f.read()
-            params = [bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id)]
-            self.bq.execute_query(sql, parameters=params)
+        """Execute a canonical SQL file from the root sql directory."""
+        resolved_path = resolve_sql_path(file_path)
+        with open(resolved_path, "r", encoding="utf-8") as f:
+            sql = f.read()
+        params = [bigquery.ScalarQueryParameter("batch_id", "STRING", batch_id)]
+        self.bq.execute_query(sql, parameters=params)
 
     def process_silver(self, batch_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -234,6 +119,8 @@ class SilverProcessingService:
         self.execute_sql_file(os.path.join("sql", "silver", "05_silver_disputes.sql"), batch_id)
         self.execute_sql_file(os.path.join("sql", "silver", "06_silver_account_events.sql"), batch_id)
         self.execute_sql_file(os.path.join("sql", "silver", "07_notes_parse.sql"), batch_id)
+        self.execute_sql_file(os.path.join("sql", "silver", "08_silver_cards.sql"), batch_id)
+        self.execute_sql_file(os.path.join("sql", "silver", "09_silver_customer_contact.sql"), batch_id)
 
         # ---------------------------------------------------------------------
         # 8. BR-4 Conservation Invariant Check across all entities
@@ -302,6 +189,24 @@ class SilverProcessingService:
               FROM `card_bronze.notes_raw` WHERE batch_id = @batch_id
             )) AS dup_count,
             (SELECT COUNT(1) FROM `card_silver.rejected_records` WHERE batch_id = @batch_id AND source_table IN ('notes', 'notes_raw')) AS rejected_count
+          UNION ALL
+          SELECT 'cards' AS entity,
+            (SELECT COUNT(1) FROM `card_bronze.cards` WHERE batch_id = @batch_id) AS bronze_count,
+            (SELECT COUNT(1) FROM `card_silver.cards` WHERE batch_id = @batch_id) AS silver_count,
+            (SELECT COUNTIF(rn > 1) FROM (
+              SELECT ROW_NUMBER() OVER(PARTITION BY COALESCE(NULLIF(TRIM(card_id), ''), GENERATE_UUID()) ORDER BY load_timestamp DESC) AS rn
+              FROM `card_bronze.cards` WHERE batch_id = @batch_id
+            )) AS dup_count,
+            (SELECT COUNT(1) FROM `card_silver.rejected_records` WHERE batch_id = @batch_id AND source_table = 'cards') AS rejected_count
+          UNION ALL
+          SELECT 'customer_contact' AS entity,
+            (SELECT COUNT(1) FROM `card_bronze.customer_contact` WHERE batch_id = @batch_id) AS bronze_count,
+            (SELECT COUNT(1) FROM `card_silver.customer_contact` WHERE batch_id = @batch_id) AS silver_count,
+            (SELECT COUNTIF(rn > 1) FROM (
+              SELECT ROW_NUMBER() OVER(PARTITION BY COALESCE(NULLIF(TRIM(customer_id), ''), GENERATE_UUID()) ORDER BY load_timestamp DESC) AS rn
+              FROM `card_bronze.customer_contact` WHERE batch_id = @batch_id
+            )) AS dup_count,
+            (SELECT COUNT(1) FROM `card_silver.rejected_records` WHERE batch_id = @batch_id AND source_table = 'customer_contact') AS rejected_count
         )
         SELECT * FROM recon_raw
         """

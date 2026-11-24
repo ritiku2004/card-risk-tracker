@@ -80,6 +80,11 @@ class AnalyticsBigQueryClient:
         self.recent_metrics: List[QueryExecutionMetric] = []
         self._max_audit_logs = 100
 
+    @property
+    def warehouse_client(self) -> BigQueryWarehouseClient:
+        """Underlying warehouse client, also used for live schema discovery."""
+        return self._base_client
+
     def execute_readonly_query(
         self,
         sql: str,

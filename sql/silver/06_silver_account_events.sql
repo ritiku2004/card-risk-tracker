@@ -61,21 +61,6 @@ WHERE e.rn = 1
     OR c.customer_id IS NULL
   );
 
--- STEP 2: CREATE CLEAN SILVER ACCOUNT EVENTS TABLE
-CREATE TABLE IF NOT EXISTS `card_silver.account_events` (
-  event_id STRING NOT NULL OPTIONS(description = 'Unique account lifecycle event identifier'),
-  customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier tied to event, foreign key to customers'),
-  event_time DATETIME NOT NULL OPTIONS(description = 'Event occurrence datetime in Indian Standard Time (Asia/Kolkata)'),
-  event_type STRING NOT NULL OPTIONS(description = 'Normalized account event type (e.g. CARD_BLOCKED, PASSWORD_RESET)'),
-  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
-  PRIMARY KEY (event_id) NOT ENFORCED,
-  FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED
-)
-OPTIONS (
-  description = 'Clean, deduplicated account audit events capturing security and administrative card changes'
-);
-
 -- Ensure batch idempotency in silver account events
 DELETE FROM `card_silver.account_events` WHERE batch_id = @batch_id;
 

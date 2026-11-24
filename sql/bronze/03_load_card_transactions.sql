@@ -19,23 +19,6 @@ FROM FILES (
   skip_leading_rows = 1
 );
 
-CREATE TABLE IF NOT EXISTS `card_bronze.card_transactions` (
-  txn_id STRING OPTIONS(description = 'Raw transaction identifier from payment gateway'),
-  customer_id STRING OPTIONS(description = 'Raw customer cardholder identifier'),
-  txn_timestamp STRING OPTIONS(description = 'Raw unparsed transaction timestamp string'),
-  amount STRING OPTIONS(description = 'Raw unparsed transaction amount string with potential currency symbols'),
-  merchant_id STRING OPTIONS(description = 'Raw merchant identifier where payment was processed'),
-  channel STRING OPTIONS(description = 'Raw payment channel (e.g. ONLINE, IN_STORE)'),
-  txn_city STRING OPTIONS(description = 'Raw swipe location city name or airport code'),
-  status STRING OPTIONS(description = 'Raw authorization status string'),
-  source_file STRING OPTIONS(description = 'Name of source CSV file in Cloud Storage'),
-  batch_id STRING OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME OPTIONS(description = 'Ingestion timestamp in Indian Standard Time (Asia/Kolkata)')
-)
-OPTIONS (
-  description = 'Raw card transaction attempts ingestion table storing untouched records from card_transactions.csv'
-);
-
 DELETE FROM `card_bronze.card_transactions` WHERE batch_id = @batch_id;
 
 INSERT INTO `card_bronze.card_transactions` (

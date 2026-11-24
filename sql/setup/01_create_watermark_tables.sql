@@ -7,7 +7,7 @@
 CREATE TABLE IF NOT EXISTS `card_bronze.gcs_ingestion_log` (
   file_uri STRING NOT NULL OPTIONS(description = 'Full GCS URI of the ingested object, e.g. gs://bucket/raw_data/customers.csv'),
   file_name STRING NOT NULL OPTIONS(description = 'Base filename of the GCS object'),
-  entity_type STRING NOT NULL OPTIONS(description = 'Mapped entity: customers, merchants, card_transactions, card_repayments, disputes, account_events, notes'),
+  entity_type STRING NOT NULL OPTIONS(description = 'Mapped entity: customers, customer_contact, cards, merchants, card_transactions, card_repayments, disputes, account_events, notes'),
   file_etag STRING NOT NULL OPTIONS(description = 'GCS object ETag / MD5 checksum for change detection'),
   gcs_generation_id INT64 NOT NULL OPTIONS(description = 'Monotonically increasing GCS object generation number'),
   file_size_bytes INT64 NOT NULL OPTIONS(description = 'Size of file in bytes'),

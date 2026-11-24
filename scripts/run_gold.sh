@@ -8,11 +8,6 @@ set -e
 
 export TZ="Asia/Kolkata"
 
-# Inherit BATCH_ID from parent run_all.sh, or generate a unified IST token if run independently
-if [ -z "$BATCH_ID" ]; then
-  BATCH_ID="B_$(date +'%y%m%d_%H%M')"
-fi
-
 GOLD_START_IST=$(date +"%Y-%m-%d %H:%M:%S IST")
 
 # Formatting colors
@@ -31,9 +26,20 @@ PROJECT_ID=$(gcloud config get-value project 2>/dev/null || echo "default-projec
 echo -e "${CYAN}Target GCP Project:${NC} ${PROJECT_ID}"
 echo ""
 
-# 0. Ensure card_gold dataset exists
-echo -e "${YELLOW}[Step 0] Initializing card_gold dataset...${NC}"
-bq query --use_legacy_sql=false "CREATE SCHEMA IF NOT EXISTS card_gold;"
+# 0. Ensure canonical Gold setup exists
+echo -e "${YELLOW}[Step 0] Initializing Gold dataset and table definitions...${NC}"
+bq query --use_legacy_sql=false < sql/setup/00_create_datasets.sql
+bq query --use_legacy_sql=false < sql/setup/02_create_bronze_tables.sql
+bq query --use_legacy_sql=false < sql/silver/00_city_reference_tables.sql
+bq query --use_legacy_sql=false < sql/setup/04_create_silver_tables.sql
+bq query --use_legacy_sql=false < sql/setup/03_create_gold_tables.sql
+
+# Resolve latest Silver batch after Silver tables exist
+if [ -z "$BATCH_ID" ]; then
+  BATCH_ID=$(bq query --use_legacy_sql=false --format=csv --max_rows=1 \
+    'SELECT batch_id FROM `card_silver.card_transactions` WHERE batch_id IS NOT NULL ORDER BY load_timestamp DESC LIMIT 1' \
+    | tail -n 1)
+fi
 
 # 1. BR-5 Customer Profile (July-August baseline)
 echo -e "${YELLOW}[Step 1/8] Building card_gold.customer_profile (BR-5)...${NC}"

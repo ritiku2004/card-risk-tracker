@@ -8,20 +8,28 @@ set -e
 # =====================================================================
 export TZ="Asia/Kolkata"
 
-# Inherit BATCH_ID from parent run_all.sh, or generate a unified IST token if run independently
+echo "======================================================"
+echo "Starting Silver Layer Processing"
+echo "======================================================"
+
+echo "0. Initializing Silver datasets, city references, and table definitions..."
+bq query --use_legacy_sql=false < sql/setup/00_create_datasets.sql
+bq query --use_legacy_sql=false < sql/setup/01_create_watermark_tables.sql
+bq query --use_legacy_sql=false < sql/setup/02_create_bronze_tables.sql
+bq query --use_legacy_sql=false < sql/silver/00_city_reference_tables.sql
+bq query --use_legacy_sql=false < sql/setup/04_create_silver_tables.sql
+
+# Now resolve BATCH_ID after all upstream control tables exist
 if [ -z "$BATCH_ID" ]; then
-  BATCH_ID="B_$(date +'%y%m%d_%H%M')"
+  BATCH_ID=$(bq query --use_legacy_sql=false --format=csv --max_rows=1 \
+    'SELECT batch_id FROM `card_bronze.gcs_ingestion_log` WHERE status="INGESTED" AND batch_id IS NOT NULL ORDER BY ingested_at DESC LIMIT 1' \
+    | tail -n 1)
 fi
 
 SILVER_START_IST=$(date +"%Y-%m-%d %H:%M:%S IST")
 
-echo "======================================================"
-echo "Starting Silver Layer Processing (${SILVER_START_IST})"
 echo "Batch ID       : ${BATCH_ID}"
 echo "======================================================"
-
-echo "0. Initializing City Reference & Mapping Tables..."
-bq query --use_legacy_sql=false < sql/silver/00_city_reference_tables.sql
 
 echo "1. Building card_silver.customers..."
 bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/silver/01_silver_customers.sql
@@ -43,6 +51,12 @@ bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/
 
 echo "7. Building card_silver.notes (Unstructured Notes Parsing)..."
 bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/silver/07_notes_parse.sql
+
+echo "8. Building card_silver.cards..."
+bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/silver/08_silver_cards.sql
+
+echo "9. Building card_silver.customer_contact..."
+bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/silver/09_silver_customer_contact.sql
 
 SILVER_END_IST=$(date +"%Y-%m-%d %H:%M:%S IST")
 echo "=== Silver Layer completed successfully for Batch: ${BATCH_ID} at ${SILVER_END_IST} ==="

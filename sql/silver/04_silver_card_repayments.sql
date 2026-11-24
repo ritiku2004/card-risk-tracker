@@ -66,25 +66,6 @@ WHERE r.rn = 1
     OR c.customer_id IS NULL
   );
 
--- STEP 2: CREATE CLEAN SILVER REPAYMENTS TABLE
-CREATE TABLE IF NOT EXISTS `card_silver.card_repayments` (
-  repayment_id STRING NOT NULL OPTIONS(description = 'Unique repayment transaction identifier'),
-  customer_id STRING NOT NULL OPTIONS(description = 'Customer cardholder identifier receiving payment credit, foreign key to customers'),
-  paid_at DATETIME NOT NULL OPTIONS(description = 'Repayment processing datetime in Indian Standard Time (Asia/Kolkata)'),
-  amount NUMERIC NOT NULL OPTIONS(description = 'Repayment currency amount in INR (strictly positive)'),
-  method STRING NOT NULL OPTIONS(description = 'Payment method normalized strictly to CASH or TRANSFER'),
-  payer_name STRING NOT NULL OPTIONS(description = 'Cleaned name of individual or entity funding the repayment'),
-  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
-  PRIMARY KEY (repayment_id) NOT ENFORCED,
-  FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED
-)
-PARTITION BY DATE(paid_at)
-CLUSTER BY customer_id
-OPTIONS (
-  description = 'Clean, deduplicated, and validated credit card repayments table tracking card balance payoffs'
-);
-
 -- Ensure batch idempotency in silver repayments
 DELETE FROM `card_silver.card_repayments` WHERE batch_id = @batch_id;
 

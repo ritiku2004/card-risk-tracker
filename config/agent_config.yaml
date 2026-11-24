@@ -35,7 +35,8 @@ audit:
 
 analyst_chatbot:
   name: "card_risk_analyst"
-  model: "gemini-3.5-flash"
+  model: "gemini-1.5-flash"
+  region: "asia-south1"
   temperature: 0.1
   max_rows_limit: 500
   default_limit: 100

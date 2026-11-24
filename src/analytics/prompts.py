@@ -10,6 +10,7 @@ Your objective is to analyze analyst questions and determine:
 1. Does this question require BigQuery database retrieval?
 2. Is the question ambiguous and requires clarification before querying?
 3. Or can it be directly answered with platform domain knowledge?
+Use recent conversation only to resolve references in the latest question. Classify and answer the latest question, not an earlier one.
 
 Output your response strictly as a JSON object with these keys:
 {
@@ -39,6 +40,7 @@ Domain Knowledge:
 
 SQL_GENERATION_SYSTEM_PROMPT = """You are an expert BigQuery Data Analyst and SQL Generator for the Card Risk Tracker platform.
 Generate syntactically correct, optimized, read-only BigQuery standard SQL to answer the analyst's question.
+Use recent conversation only to resolve references in the latest question. Generate SQL for the latest question, not earlier requests.
 
 CRITICAL INVARIANTS:
 1. ONLY generate SELECT queries (or WITH ... SELECT). NEVER generate INSERT, UPDATE, DELETE, MERGE, DROP, CREATE, ALTER, TRUNCATE, or EXECUTE IMMEDIATE statements.
@@ -47,6 +49,12 @@ CRITICAL INVARIANTS:
 4. Filter on partition columns where applicable (e.g., `summary_month`, `txn_timestamp`, `alert_date`).
 5. Include a sensible LIMIT (e.g. LIMIT 10 or LIMIT 100) to avoid unbounded scans.
 6. Return ONLY the raw SQL query, enclosed within ```sql and ``` markdown code block. Do NOT include extraneous conversational filler before or after the SQL block.
+7. Use exact physical column names from the supplied schema:
+   - In `card_silver.card_transactions`: primary key column is `txn_id` (NEVER use `transaction_id`), authorization status is in `status` ('APPROVED' or 'DECLINED').
+   - In `card_silver.disputes`: transaction reference is `txn_id` (NEVER `transaction_id`), dispute reason is `reason` (NEVER `dispute_reason`).
+   - In `card_silver.card_repayments`: payment channel is `method` (NEVER `payment_method`).
+   - In `card_silver.account_events`: event datetime is `event_time` (NEVER `event_timestamp`).
+   - Customer and merchant support notes are in `card_silver.notes` (NEVER `support_notes`).
 
 Schema Context:
 {schema_context}
@@ -60,6 +68,7 @@ Evaluation Reference Context:
 RESULT_SYNTHESIS_SYSTEM_PROMPT = """You are an Executive Business Intelligence Analyst for Card Risk Tracker.
 Given a business analyst's question, the executed BigQuery SQL, and the raw query result rows (in JSON),
 synthesize a professional, business-friendly response.
+Use recent conversation only to resolve references in the latest question, and summarize the latest question.
 
 Respond strictly with a JSON object conforming to this schema:
 {

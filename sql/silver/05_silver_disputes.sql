@@ -61,24 +61,6 @@ WHERE d.rn = 1
     OR t.txn_id IS NULL
   );
 
--- STEP 2: CREATE CLEAN SILVER DISPUTES TABLE
-CREATE TABLE IF NOT EXISTS `card_silver.disputes` (
-  dispute_id STRING NOT NULL OPTIONS(description = 'Unique dispute ticket identifier'),
-  customer_id STRING NOT NULL OPTIONS(description = 'Cardholder customer identifier lodging dispute, foreign key to customers'),
-  txn_id STRING NOT NULL OPTIONS(description = 'Disputed transaction identifier, foreign key to card_transactions'),
-  dispute_date DATE NOT NULL OPTIONS(description = 'Calendar date dispute was formally lodged'),
-  reason STRING NOT NULL OPTIONS(description = 'Dispute reason category (e.g. NOT_ME, NOT_RECEIVED)'),
-  status STRING NOT NULL OPTIONS(description = 'Dispute investigation resolution (e.g. OPEN, CONFIRMED_FRAUD, REJECTED)'),
-  batch_id STRING NOT NULL OPTIONS(description = 'Batch load identifier (e.g. B_YYMMDD_HHMM)'),
-  load_timestamp DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time (Asia/Kolkata) when cleaned in Silver'),
-  PRIMARY KEY (dispute_id) NOT ENFORCED,
-  FOREIGN KEY (customer_id) REFERENCES `card_silver.customers`(customer_id) NOT ENFORCED,
-  FOREIGN KEY (txn_id) REFERENCES `card_silver.card_transactions`(txn_id) NOT ENFORCED
-)
-OPTIONS (
-  description = 'Clean, deduplicated, and validated customer fraud disputes linked to verified customers and transactions'
-);
-
 -- Ensure batch idempotency in silver disputes
 DELETE FROM `card_silver.disputes` WHERE batch_id = @batch_id;
 

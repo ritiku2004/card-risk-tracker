@@ -22,6 +22,8 @@ echo "======================================================"
 
 echo "=== Initializing Datasets ==="
 bq query --use_legacy_sql=false < sql/setup/00_create_datasets.sql
+bq query --use_legacy_sql=false < sql/setup/01_create_watermark_tables.sql
+bq query --use_legacy_sql=false < sql/setup/02_create_bronze_tables.sql
 
 echo "=== Loading Bronze Tables with Batch ID: ${BATCH_ID} ==="
 
@@ -45,5 +47,11 @@ bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/
 
 echo "7. Loading notes_raw (Python GCS Ingestion)..."
 python sql/bronze/07_load_notes_raw.py --batch_id "${BATCH_ID}"
+
+echo "8. Loading cards..."
+bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/bronze/08_load_cards.sql
+
+echo "9. Loading customer_contact..."
+bq query --use_legacy_sql=false --parameter="batch_id:STRING:${BATCH_ID}" < sql/bronze/09_load_customer_contact.sql
 
 echo "=== Bronze Layer ingestion completed successfully for Batch: ${BATCH_ID} (${LOAD_TIME_IST}) ==="

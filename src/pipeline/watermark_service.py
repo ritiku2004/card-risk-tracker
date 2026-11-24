@@ -28,39 +28,14 @@ class WatermarkService:
         return datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
 
     def ensure_control_tables(self) -> None:
-        """Creates gcs_ingestion_log and pipeline_watermark if not present."""
-        self.bq.execute_query("CREATE SCHEMA IF NOT EXISTS `card_bronze`;")
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.gcs_ingestion_log` (
-          file_uri STRING NOT NULL OPTIONS(description = 'Full GCS URI of the ingested object'),
-          file_name STRING NOT NULL OPTIONS(description = 'Base filename of the GCS object'),
-          entity_type STRING NOT NULL OPTIONS(description = 'Mapped entity: customers, merchants, transactions, etc.'),
-          file_etag STRING NOT NULL OPTIONS(description = 'GCS object ETag / MD5 checksum'),
-          gcs_generation_id INT64 NOT NULL OPTIONS(description = 'Monotonically increasing GCS object generation number'),
-          file_size_bytes INT64 NOT NULL OPTIONS(description = 'Size of file in bytes'),
-          gcs_updated_time TIMESTAMP NOT NULL OPTIONS(description = 'GCS object updated_time in UTC'),
-          batch_id STRING NOT NULL OPTIONS(description = 'Unified batch identifier (B_YYMMDD_HHMM)'),
-          status STRING NOT NULL OPTIONS(description = 'Execution state: PENDING, INGESTED, SKIPPED, FAILED'),
-          row_count INT64 OPTIONS(description = 'Number of raw records extracted into Bronze'),
-          error_message STRING OPTIONS(description = 'Failure details if status is FAILED'),
-          ingested_at DATETIME NOT NULL OPTIONS(description = 'Ingestion timestamp in Indian Standard Time')
-        )
-        PARTITION BY DATE(ingested_at);
-        """)
+        """Creates gcs_ingestion_log and pipeline_watermark from canonical SQL."""
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        setup_path = os.path.join(project_root, "sql", "setup", "01_create_watermark_tables.sql")
+        if not os.path.exists(setup_path):
+            raise FileNotFoundError(f"Canonical SQL file not found: {setup_path}")
 
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.pipeline_watermark` (
-          entity_name STRING NOT NULL OPTIONS(description = 'Entity or pipeline stage identifier'),
-          last_batch_id STRING NOT NULL OPTIONS(description = 'Most recent successfully processed Batch ID'),
-          last_high_watermark_timestamp DATETIME OPTIONS(description = 'High-watermark event timestamp'),
-          cumulative_rows_bronze INT64 DEFAULT 0 NOT NULL OPTIONS(description = 'Cumulative records ingested into Bronze'),
-          cumulative_rows_silver INT64 DEFAULT 0 NOT NULL OPTIONS(description = 'Cumulative valid records appended to Silver'),
-          cumulative_rows_rejected INT64 DEFAULT 0 NOT NULL OPTIONS(description = 'Cumulative invalid records quarantined'),
-          last_discrepancy_count INT64 DEFAULT 0 NOT NULL OPTIONS(description = 'Conservation discrepancy count (must be 0)'),
-          updated_at DATETIME NOT NULL OPTIONS(description = 'Timestamp in Indian Standard Time when state was updated'),
-          PRIMARY KEY (entity_name) NOT ENFORCED
-        );
-        """)
+        with open(setup_path, "r", encoding="utf-8") as f:
+            self.bq.execute_query(f.read())
 
         # Self-healing reconciliation: if cumulative_rows_bronze was inflated by same-batch accumulation, align to true physical table row count
         try:
@@ -75,12 +50,14 @@ class WatermarkService:
                 WHEN 'disputes' THEN (SELECT COUNT(1) FROM `card_bronze.disputes`)
                 WHEN 'account_events' THEN (SELECT COUNT(1) FROM `card_bronze.account_events`)
                 WHEN 'notes' THEN (SELECT COUNT(1) FROM `card_bronze.notes_raw`)
+                WHEN 'cards' THEN (SELECT COUNT(1) FROM `card_bronze.cards`)
+                WHEN 'customer_contact' THEN (SELECT COUNT(1) FROM `card_bronze.customer_contact`)
                 ELSE pwm.cumulative_rows_bronze
               END
             )
             WHERE pwm.entity_name IN (
               'card_transactions', 'customers', 'merchants', 'card_repayments',
-              'disputes', 'account_events', 'notes'
+              'disputes', 'account_events', 'notes', 'cards', 'customer_contact'
             );
             """)
         except Exception:

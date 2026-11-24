@@ -17,9 +17,22 @@ from src.pipeline.watermark_service import WatermarkService
 
 logger = logging.getLogger("card_risk.pipeline.bronze")
 IST = timezone(timedelta(hours=5, minutes=30))
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def resolve_sql_path(file_path: str) -> str:
+    if os.path.isabs(file_path):
+        return file_path
+    project_path = os.path.join(PROJECT_ROOT, file_path)
+    if os.path.exists(project_path):
+        return project_path
+    raise FileNotFoundError(f"Canonical SQL file not found: {file_path}")
+
 
 ENTITY_MAPPING = [
     (r"customers.*\.csv$", "customers", "card_bronze.customers"),
+    (r"customer_contact.*\.csv$", "customer_contact", "card_bronze.customer_contact"),
+    (r"cards.*\.csv$", "cards", "card_bronze.cards"),
     (r"merchants.*\.csv$", "merchants", "card_bronze.merchants"),
     (r"(?:card_transactions|transactions).*\.csv$", "card_transactions", "card_bronze.card_transactions"),
     (r"(?:card_repayments|repayments).*\.csv$", "card_repayments", "card_bronze.card_repayments"),
@@ -34,6 +47,14 @@ ENTITY_COLUMNS = {
     "customers": [
         "customer_id", "full_name", "home_city", "occupation",
         "monthly_income", "credit_limit", "customer_since"
+    ],
+    "customer_contact": [
+        "customer_id", "date_of_birth", "phone", "email",
+        "address", "pincode", "pan_number"
+    ],
+    "cards": [
+        "card_id", "customer_id", "card_number", "expiry", "cvv",
+        "card_status", "issued_date"
     ],
     "merchants": [
         "merchant_id", "merchant_name", "category",
@@ -72,8 +93,9 @@ class BronzeIngestionService:
         self.storage_client = None
 
     def _load_config(self, path: str) -> Dict[str, Any]:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
+        resolved_path = path if os.path.isabs(path) else os.path.join(PROJECT_ROOT, path)
+        if os.path.exists(resolved_path):
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
         return {}
 
@@ -115,6 +137,10 @@ class BronzeIngestionService:
                             return "card_transactions", "card_bronze.card_transactions"
                         elif {"repayment_id"}.issubset(cols) or ({"paid_at", "amount"}.issubset(cols) and "payer_name" in cols):
                             return "card_repayments", "card_bronze.card_repayments"
+                        elif {"card_id", "card_number"}.issubset(cols) or {"expiry", "cvv", "card_status"}.issubset(cols):
+                            return "cards", "card_bronze.cards"
+                        elif {"customer_id", "date_of_birth", "phone"}.issubset(cols) or {"email", "pan_number", "pincode"}.issubset(cols):
+                            return "customer_contact", "card_bronze.customer_contact"
                         elif {"dispute_id"}.issubset(cols) or {"dispute_date", "reason"}.issubset(cols):
                             return "disputes", "card_bronze.disputes"
                         elif {"customer_id", "credit_limit"}.issubset(cols) or {"customer_since", "home_city"}.issubset(cols):
@@ -128,63 +154,17 @@ class BronzeIngestionService:
 
         return None
 
-    def ensure_bronze_tables(self) -> None:
-        """Ensures all target Bronze tables exist before ingestion."""
-        # 0. Setup schemas
-        self.bq.execute_query("CREATE SCHEMA IF NOT EXISTS `card_bronze`;")
-        self.watermark.ensure_control_tables()
+    def execute_sql_file(self, file_path: str) -> None:
+        """Execute a canonical SQL setup file from the root sql directory."""
+        resolved_path = resolve_sql_path(file_path)
+        with open(resolved_path, "r", encoding="utf-8") as f:
+            self.bq.execute_query(f.read())
 
-        # Customers
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.customers` (
-          customer_id STRING, full_name STRING, home_city STRING, occupation STRING,
-          monthly_income STRING, credit_limit STRING, customer_since STRING,
-          source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Merchants
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.merchants` (
-          merchant_id STRING, merchant_name STRING, category STRING,
-          merchant_type STRING, city STRING, onboarded_date STRING,
-          source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Card Transactions
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.card_transactions` (
-          txn_id STRING, customer_id STRING, txn_timestamp STRING, amount STRING,
-          merchant_id STRING, channel STRING, txn_city STRING, status STRING,
-          source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Card Repayments
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.card_repayments` (
-          repayment_id STRING, customer_id STRING, paid_at STRING, amount STRING,
-          method STRING, payer_name STRING, source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Disputes
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.disputes` (
-          dispute_id STRING, customer_id STRING, txn_id STRING, dispute_date STRING,
-          reason STRING, status STRING, source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Account Events
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.account_events` (
-          event_id STRING, customer_id STRING, event_time STRING, event_type STRING,
-          source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
-        # Notes Raw
-        self.bq.execute_query("""
-        CREATE TABLE IF NOT EXISTS `card_bronze.notes_raw` (
-          file_name STRING, raw_text STRING, source_file STRING, batch_id STRING, load_timestamp DATETIME
-        );
-        """)
+    def ensure_bronze_tables(self) -> None:
+        """Ensures datasets and all target Bronze tables exist before ingestion."""
+        self.execute_sql_file(os.path.join("sql", "setup", "00_create_datasets.sql"))
+        self.execute_sql_file(os.path.join("sql", "setup", "02_create_bronze_tables.sql"))
+        self.watermark.ensure_control_tables()
 
     def scan_for_delta_files(self) -> List[Dict[str, Any]]:
         """Scans GCS bucket and returns blobs that have not been ingested."""

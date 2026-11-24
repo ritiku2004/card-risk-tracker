@@ -58,9 +58,15 @@ class ClarificationOption(BaseModel):
     description: Optional[str] = None
 
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class AnalystChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000, description="Natural language question from analyst")
     session_id: Optional[str] = Field(default=None, max_length=128, description="Chat session identifier")
+    conversation_history: List[ConversationMessage] = Field(default_factory=list, max_length=10)
     include_sql: bool = Field(default=True, description="Whether to include generated SQL in response")
     max_rows: Optional[int] = Field(default=100, ge=1, le=500, description="Row limit for database retrieval")
 
