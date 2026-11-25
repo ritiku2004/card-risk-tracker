@@ -101,6 +101,7 @@ class AgentInvestigationService:
                 logger.warning(f"Could not update status for alert {alert_id}: {e}")
 
         # Retrieve investigation summary from card_gold.agent_runs
+        table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
         summary_query = f"""
         SELECT 
           alert_id,
@@ -108,17 +109,20 @@ class AgentInvestigationService:
           confidence,
           run_time,
           batch_id
-        FROM `card_gold.agent_runs`
-        WHERE alert_id IN UNNEST(@alert_ids) AND recommendation != 'FAILED'
+        FROM `{table_id}`
+        WHERE alert_id IN UNNEST(@alert_ids)
+          AND batch_id = @batch_id
+          AND recommendation != 'FAILED'
         QUALIFY ROW_NUMBER() OVER(PARTITION BY alert_id ORDER BY run_time DESC) = 1
         ORDER BY alert_id ASC
         """
-        params = [bigquery.ArrayQueryParameter("alert_ids", "STRING", target_alerts)]
-        try:
-            dossier_rows = self.bq.execute_query(summary_query, parameters=params)
-        except Exception:
-            dossier_rows = []
-
+        params = [
+            bigquery.ArrayQueryParameter("alert_ids", "STRING", target_alerts),
+            bigquery.ScalarQueryParameter("batch_id" , "STRING", resolved_batch_id),    
+        ]
+        dossier_rows = self.bq.execute_query(summary_query, parameters=params)
+        if len(dossier_rows) != len(target_alerts):
+            raise RuntimeError("Could not retrieve all results from the current investigation batch.")
         return {
             "status": "SUCCESS",
             "message": f"Successfully investigated {len(target_alerts)} alert(s).",

@@ -100,6 +100,10 @@ class TriggerRequest(BaseModel):
     single_alert_id: Optional[str] = None
 
 
+class EvalHubRequest(BaseModel):
+    alert_id: str = Field(min_length = 1)
+
+
 class ReviewSubmission(BaseModel):
     action: Literal["APPROVE", "OVERRIDE"]
     final_verdict: Literal["CLEAR", "VERIFY", "ESCALATE"]
@@ -467,6 +471,47 @@ async def review_alert(alert_id: str, submission: ReviewSubmission):
         "new_status": status_val,
         "reviewed_at": now_ist,
     })
+
+@app.post("/api/evalhub/investigate")
+async def evalhub_investigate(req: EvalHubRequest):
+    """Run one investigation and return its recommendation for EvalHub."""
+    alert_id = req.alert_id.strip()
+    if not alert_id:
+        raise HTTPException(status_code=422, detail="alert_id must not be blank.")
+
+    try:
+        rows = await run_in_threadpool(
+            get_bq_client().execute_query,
+            "SELECT alert_id FROM `card_gold.alerts` WHERE alert_id = @alert_id LIMIT 1",
+            parameters=[bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id)],
+        )
+    except Exception:
+        logger.exception("Could not verify alert for EvalHub investigation")
+        raise HTTPException(status_code=503, detail="Unable to verify the alert.")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Alert not found.")
+
+    try:
+        result = await run_in_threadpool(
+            get_orchestrator().run_stage_agent,
+            iterations=1,
+            single_alert_id=alert_id,
+            only_pending=True,
+        )
+        dossiers = result.get("dossiers", [])
+        if len(dossiers) != 1 or dossiers[0].get("alert_id") != alert_id:
+            raise RuntimeError("Current investigation result is missing or ambiguous.")
+        if dossiers[0].get("recommendation") not in {"CLEAR", "VERIFY", "ESCALATE"}:
+            raise RuntimeError("Current investigation has an invalid recommendation.")
+        return {
+            "alert_id": alert_id,
+            "recommendation": dossiers[0]["recommendation"],
+            "confidence": dossiers[0]["confidence"],
+            "batch_id": result["batch_id"],
+        }
+    except Exception:
+        logger.exception("EvalHub investigation failed for %s", alert_id)
+        raise HTTPException(status_code=500, detail="Investigation failed.")
 
 
 @app.post("/api/pipeline/bronze")
