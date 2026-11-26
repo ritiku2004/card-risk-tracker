@@ -253,6 +253,47 @@ async def get_alert_detail(alert_id: str):
     return JSONResponse(content=alert_data)
 
 
+@app.get("/api/evalhub/investigate")
+def get_evalhub_investigation(run_id: str = Query(..., min_length=1, max_length=128)):
+    """Return the saved dossier for one completed agent run."""
+    clean_id = run_id.strip()
+    if not clean_id:
+        raise HTTPException(status_code=422, detail="run_id must not be blank.")
+
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    query = f"""
+    SELECT recommendation, run_status, TO_JSON_STRING(output_json) AS output_json_str
+    FROM `{table_id}`
+    WHERE run_id = @run_id
+    LIMIT 1
+    """
+    try:
+        rows = get_bq_client().execute_query(
+            query, parameters=[bigquery.ScalarQueryParameter("run_id", "STRING", clean_id)]
+        )
+    except Exception:
+        logger.exception("Could not retrieve agent run %s for EvalHub", clean_id)
+        raise HTTPException(status_code=503, detail="Unable to retrieve the agent run.")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Agent run not found.")
+    if len(rows) != 1:
+        logger.error("Multiple agent runs found for run_id %s", clean_id)
+        raise HTTPException(status_code=500, detail="Agent run ID is not unique.")
+    run = rows[0]
+    if run.get("recommendation") == "FAILED" or run.get("run_status") not in (None, "completed"):
+        raise HTTPException(status_code=409, detail="Agent run is not completed.")
+
+    try:
+        dossier = json.loads(run["output_json_str"])
+        if not isinstance(dossier, dict) or not isinstance(dossier.get("recommendation"), str):
+            raise ValueError("Stored dossier must be an object with a recommendation.")
+    except (KeyError, TypeError, ValueError):
+        logger.exception("Invalid saved dossier for agent run %s", clean_id)
+        raise HTTPException(status_code=500, detail="Unable to read the investigation dossier.")
+    return dossier
+
+
+
 _RUN_KEY_SQL = """COALESCE(run_id, CONCAT('legacy-', TO_HEX(SHA256(
     CONCAT(alert_id, '|', CAST(run_time AS STRING), '|', CAST(run_number AS STRING))
 ))))"""
