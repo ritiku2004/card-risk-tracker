@@ -259,13 +259,16 @@ class ADKRiskInvestigationAgent:
 
         # Execute using official ADK Runner event stream with exponential backoff on transient errors
         max_investigation_retries = 3
+        dossier = None
         for attempt in range(1, max_investigation_retries + 1):
             metrics.attempt = attempt
+            final_text = ""
+            failed_tools = set()
             try:
                 step = 0
                 async with aclosing(self.runner.run_async(
                     user_id="risk_analyst",
-                    session_id=f"session_{alert_id}",
+                    session_id=f"session_{alert_id}_attempt_{attempt}",
                     new_message=new_message,
                 )) as events:
                     async for event in events:
@@ -310,9 +313,6 @@ class ADKRiskInvestigationAgent:
                                     if hasattr(part, "text") and part.text:
                                         final_text += part.text
 
-                # If execution completed cleanly or captured final response, exit retry loop
-                break
-
             except Exception as e:
                 metrics.attempt_failed(e)
                 if not is_retryable_error(e):
@@ -326,9 +326,27 @@ class ADKRiskInvestigationAgent:
                     logger.error(f"Failed all {max_investigation_retries} attempts investigating alert {alert_id}: {e}")
                     raise
                 await asyncio.sleep(2 ** attempt)
+                continue
 
-        # Parse and validate model final response into InvestigationDossier
-        dossier = self._parse_json_response(final_text, alert_id)
+            try:
+                dossier = self._parse_json_response(final_text, alert_id, strict=True)
+            except ValueError as e:
+                malformed_msg = f"Malformed or invalid dossier JSON for alert {alert_id} (attempt {attempt}/{max_investigation_retries}): {e}"
+                logger.warning(malformed_msg)
+                if log_cb:
+                    log_cb(f"  [FORMAT_RETRY] {malformed_msg}")
+
+                if attempt == max_investigation_retries:
+                    dossier = self._parse_json_response(final_text, alert_id)
+                    break
+
+                await asyncio.sleep(2 ** attempt)
+                continue
+
+            break
+
+        if dossier is None:
+            raise RuntimeError(f"Investigation failed to produce a dossier for alert {alert_id}")
 
         if failed_tools:
             confidence_cap = "MEDIUM" if len(failed_tools) == 1 else "LOW"
@@ -362,61 +380,87 @@ class ADKRiskInvestigationAgent:
 
         return dossier, tool_calls_history
 
-    def _parse_json_response(self, text: str, alert_id: str = "UNKNOWN_ALERT") -> InvestigationDossier:
-        """Extracts JSON block from response text (even if embedded in narrative) and validates with Pydantic."""
+    def _parse_json_response(
+        self,
+        text: str,
+        alert_id: str = "UNKNOWN_ALERT",
+        strict: bool = False,
+    ) -> InvestigationDossier:
+        """Extract, validate, and optionally strictly retry a model dossier."""
         import re
 
         clean_text = text.strip()
-        data = None
+        candidates: list[str] = []
 
-        # 1. First attempt: check for markdown ```json ... ``` blocks
+        if strict and not clean_text:
+            raise ValueError("Model returned an empty final response")
+
         json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean_text)
         if json_match:
-            candidate = json_match.group(1).strip()
+            candidates.append(json_match.group(1).strip())
+
+        brace_match = re.search(r"(\{[\s\S]*\})", clean_text)
+        if brace_match:
+            candidates.append(brace_match.group(1).strip())
+
+        candidates.append(clean_text)
+
+        parse_errors: list[str] = []
+        for candidate in candidates:
+            if not candidate:
+                continue
             try:
                 data = json.loads(candidate)
-            except Exception:
-                pass
+            except json.JSONDecodeError as e:
+                parse_errors.append(str(e))
+                continue
 
-        # 2. Second attempt: search for innermost or outermost { ... }
-        if data is None:
-            brace_match = re.search(r"(\{[\s\S]*\})", clean_text)
-            if brace_match:
-                try:
-                    data = json.loads(brace_match.group(1).strip())
-                except Exception:
-                    pass
-
-        # 3. Third attempt: try parsing direct text
-        if data is None:
             try:
-                data = json.loads(clean_text)
+                dossier = InvestigationDossier(**data)
             except Exception as e:
-                logger.error(f"JSON Parsing failed for alert {alert_id}: {e}\nRaw text: {text}")
+                parse_errors.append(f"schema validation failed: {e}")
+                if strict:
+                    continue
+                logger.error(f"Pydantic validation failed for alert {alert_id}: {e}\nParsed dict: {data}")
                 return InvestigationDossier(
                     alert_id=alert_id,
                     evidence=[],
-                    recommendation="ESCALATE",
-                    red_flags=[f"Model response formatting error: {str(e)}"],
-                    summary="Investigation completed with parsing exception. Flagged for manual review.",
-                    customer_questions=[],
-                    leads_followed=[],
+                    recommendation=data.get("recommendation", "ESCALATE"),
+                    red_flags=data.get("red_flags", [str(e)]),
+                    summary=data.get("analyst_summary") or data.get("explanation") or str(data),
+                    customer_questions=data.get("customer_questions", []),
+                    leads_followed=data.get("leads_followed", []),
                     confidence="LOW",
-                    confidence_reason="JSON parsing fallback",
+                    confidence_reason="Schema validation failed; fallback discarded the original evidence.",
                 )
 
-        try:
-            return InvestigationDossier(**data)
-        except Exception as e:
-            logger.error(f"Pydantic validation failed for alert {alert_id}: {e}\nParsed dict: {data}")
-            return InvestigationDossier(
-                alert_id=alert_id,
-                evidence=[],
-                recommendation=data.get("recommendation", "ESCALATE"),
-                red_flags=data.get("red_flags", [str(e)]),
-                summary=data.get("analyst_summary") or data.get("explanation") or str(data),
-                customer_questions=data.get("customer_questions", []),
-                leads_followed=data.get("leads_followed", []),
-                confidence="LOW",
-                confidence_reason="Schema validation failed; fallback discarded the original evidence.",
-            )
+            if dossier.alert_id != alert_id:
+                error = f"Dossier alert_id '{dossier.alert_id}' does not match requested '{alert_id}'"
+                if strict:
+                    raise ValueError(error)
+                logger.error(error)
+
+            if dossier.recommendation == "CLEAR" and dossier.red_flags:
+                error = "CLEAR recommendation conflicts with non-empty red_flags"
+                if strict:
+                    raise ValueError(error)
+                logger.error(error)
+
+            return dossier
+
+        detail = parse_errors[-1] if parse_errors else "no JSON object found"
+        if strict:
+            raise ValueError(detail)
+
+        logger.error(f"JSON Parsing failed for alert {alert_id}: {detail}\nRaw text: {text}")
+        return InvestigationDossier(
+            alert_id=alert_id,
+            evidence=[],
+            recommendation="ESCALATE",
+            red_flags=[f"Model response formatting error: {detail}"],
+            summary="Investigation completed with parsing exception. Flagged for manual review.",
+            customer_questions=[],
+            leads_followed=[],
+            confidence="LOW",
+            confidence_reason="JSON parsing fallback",
+        )
