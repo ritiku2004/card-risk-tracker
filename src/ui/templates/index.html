@@ -519,39 +519,59 @@
         <div>
           <p class="eyebrow">Orchestration</p>
           <h1 id="pipeline-title">Pipeline Control</h1>
-          <p class="muted">Trigger Medallion stages individually, run end-to-end, or run the AI agent on all pending alerts.</p>
+          <p class="muted">Trigger Medallion stages individually, run end-to-end, or investigate alerts one by one.</p>
         </div>
+        <button class="button" type="button" onclick="loadAlerts()">↻ <span>Refresh alerts</span></button>
       </div>
 
-      <div class="panel" style="padding: 20px;">
-        <div style="margin-bottom: 16px;">
-          <label for="pipeline-batch-id">Optional Batch ID</label>
-          <input id="pipeline-batch-id" type="text" placeholder="Leave blank for auto/latest" autocomplete="off" style="max-width: 320px;">
-        </div>
-
-        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
-          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Run Bronze</button>
-          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Run Silver</button>
-          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Run Gold</button>
-          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/agent', this, { only_pending: true })">4. Run Agent (All Pending)</button>
-          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">Run All (End-to-End)</button>
-        </div>
-
-        <hr style="border: 0; border-top: 1px solid var(--line); margin: 20px 0;">
-        <h3 style="margin-top: 0;">Investigate Single Alert</h3>
-        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px;">
+      <div class="panel" style="margin-bottom: 20px;">
+        <div class="filters" style="grid-template-columns: minmax(220px, 320px) 1fr; align-items: end;">
           <div>
-            <label for="single-alert-id">Alert ID</label>
-            <input id="single-alert-id" type="text" placeholder="e.g. ALT-202609-001" autocomplete="off" style="min-width: 240px;">
+            <label for="pipeline-batch-id">Optional Batch ID</label>
+            <input id="pipeline-batch-id" type="text" placeholder="Leave blank for auto / latest" autocomplete="off">
           </div>
-          <label style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
-            <input id="single-alert-force" type="checkbox"> Force reinvestigate (even if already investigated)
-          </label>
-          <button class="button" type="button" onclick="triggerSingleAlertFromPanel(this)">Investigate Alert</button>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end;">
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Run Bronze</button>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Run Silver</button>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Run Gold</button>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/agent', this, { only_pending: true })">4. Run Agent (All Pending)</button>
+            <button class="button primary" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">Run All (End-to-End)</button>
+          </div>
         </div>
-
         <div id="pipeline-status" class="state" role="status" hidden></div>
-        <pre id="pipeline-output" style="background: #f6f8fa; padding: 12px; border-radius: 6px; overflow: auto; max-height: 360px;" hidden></pre>
+        <pre id="pipeline-output" style="margin: 0 20px 20px; background: #f6f8fa; border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 12px;" hidden></pre>
+      </div>
+
+      <div class="panel">
+        <div class="filters" style="grid-template-columns: minmax(220px, 320px) 1fr; align-items: end;">
+          <div>
+            <label for="pipeline-search">Filter by Alert ID</label>
+            <input id="pipeline-search" type="search" placeholder="e.g. ALT-202609-001" autocomplete="off" oninput="pipelinePage = 1; renderPipelineAlerts();">
+          </div>
+          <div style="display: flex; align-items: center; justify-content: flex-end; gap: 10px;">
+            <span id="pipeline-page-info" class="muted"></span>
+            <button id="pipeline-prev" class="button" type="button" onclick="changePipelinePage(-1)">← Previous</button>
+            <button id="pipeline-next" class="button" type="button" onclick="changePipelinePage(1)">Next →</button>
+          </div>
+        </div>
+        <div class="table-heading">
+          <h2>All Alerts</h2>
+          <span id="pipeline-alert-count" class="muted" aria-live="polite"></span>
+        </div>
+        <div id="pipeline-table-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Alert</th>
+                <th scope="col">Triggered rule</th>
+                <th scope="col">Alert date</th>
+                <th scope="col">Status</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pipeline-alert-rows"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -1349,6 +1369,7 @@
         alerts = data;
         libraryLoaded = true;
         renderLibrary();
+        renderPipelineAlerts();
       } catch (error) {
         libraryLoaded = false;
         setState($("library-state"), "Unable to load reports", "Please check your connection and try again.", true, loadAlerts);
@@ -1535,6 +1556,8 @@
         adminRequest++;
         $("library-view").hidden = true;
         $("report-view").hidden = true;
+        if (!libraryLoaded) loadAlerts();
+        renderPipelineAlerts();
         return;
       }
 
@@ -1929,17 +1952,67 @@
       }
     }
 
-    function triggerSingleAlertFromPanel(btn) {
-      const alertId = $("single-alert-id").value.trim();
-      if (!alertId) {
-        alert("Please enter an Alert ID.");
+    let pipelinePage = 1;
+    const PIPELINE_PAGE_SIZE = 15;
+
+    function changePipelinePage(delta) {
+      pipelinePage += delta;
+      renderPipelineAlerts();
+    }
+
+    function renderPipelineAlerts() {
+      const tbody = $("pipeline-alert-rows");
+      if (!tbody) return;
+      const search = ($("pipeline-search")?.value || "").trim().toLowerCase();
+      const filtered = alerts.filter(a => String(a.alert_id || "").toLowerCase().includes(search));
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / PIPELINE_PAGE_SIZE));
+      if (pipelinePage > totalPages) pipelinePage = totalPages;
+      if (pipelinePage < 1) pipelinePage = 1;
+
+      const start = (pipelinePage - 1) * PIPELINE_PAGE_SIZE;
+      const pageItems = filtered.slice(start, start + PIPELINE_PAGE_SIZE);
+
+      $("pipeline-alert-count").textContent = `${total} ${total === 1 ? "alert" : "alerts"}`;
+      $("pipeline-page-info").textContent = `Page ${pipelinePage} of ${totalPages}`;
+      $("pipeline-prev").disabled = pipelinePage <= 1;
+      $("pipeline-next").disabled = pipelinePage >= totalPages;
+
+      tbody.replaceChildren();
+      if (!pageItems.length) {
+        const emptyRow = element("tr");
+        const td = element("td", alerts.length ? "No matching alerts." : "No alerts available.", "muted");
+        td.colSpan = 5;
+        emptyRow.append(td);
+        tbody.append(emptyRow);
         return;
       }
-      const force = $("single-alert-force").checked;
-      triggerPipeline("/api/pipeline/agent", btn, {
-        single_alert_id: alertId,
-        only_pending: !force,
-      });
+
+      for (const alert of pageItems) {
+        const row = element("tr");
+        const idCell = element("td", valueOrUnavailable(alert.alert_id), "mono");
+        const ruleCell = element("td", valueOrUnavailable(alert.rule_id), "mono");
+        ruleCell.append(element("span", ruleFor(alert.rule_id).name, "rule-subtitle"));
+        const dateCell = element("td", valueOrUnavailable(alert.alert_date));
+        const hasReport = Boolean(alert.run_time_ist);
+        const statusCell = element("td");
+        statusCell.append(hasReport ? badge(alert.recommendation) : element("span", "Pending", "muted"));
+
+        const actionCell = element("td");
+        if (alert.alert_id) {
+          const btn = element("button", hasReport ? "Reinvestigate" : "Investigate", hasReport ? "button" : "button primary");
+          btn.type = "button";
+          btn.onclick = () => investigateSingleAlert(alert.alert_id, !hasReport, btn);
+          actionCell.append(btn);
+          if (hasReport) {
+            const link = element("a", "View report →", "link-button");
+            link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
+            actionCell.append(document.createTextNode(" "), link);
+          }
+        }
+        row.append(idCell, ruleCell, dateCell, statusCell, actionCell);
+        tbody.append(row);
+      }
     }
 
     window.addEventListener("hashchange", navigate);
