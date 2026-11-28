@@ -481,7 +481,6 @@
       <nav class="navigation" aria-label="Main navigation">
         <a id="reports-nav" class="button" href="#">Reports</a>
         <a id="pipeline-nav" class="button" href="#pipeline">Pipeline Control</a>
-        <a id="analyst-nav" class="button" href="#analyst">AI Analyst Assistant</a>
         <a id="admin-nav" class="button" href="#admin">Admin Panel</a>
       </nav>
     </div>
@@ -1545,7 +1544,7 @@
       $("analyst-view").hidden = true;
       $("admin-view").hidden = !isAdmin;
       $("pipeline-view").hidden = !isPipeline;
-      $("analyst-nav").toggleAttribute("aria-current", isAnalyst);
+      if ($("analyst-nav")) $("analyst-nav").toggleAttribute("aria-current", isAnalyst);
       $("admin-nav").toggleAttribute("aria-current", isAdmin);
       $("pipeline-nav").toggleAttribute("aria-current", isPipeline);
       $("reports-nav").toggleAttribute("aria-current", isReport || isAnalyst);
