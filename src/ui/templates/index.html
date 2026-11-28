@@ -480,6 +480,7 @@
       </a>
       <nav class="navigation" aria-label="Main navigation">
         <a id="reports-nav" class="button" href="#">Reports</a>
+        <a id="pipeline-nav" class="button" href="#pipeline">Pipeline Control</a>
         <a id="analyst-nav" class="button" href="#analyst">AI Analyst Assistant</a>
         <a id="admin-nav" class="button" href="#admin">Admin Panel</a>
       </nav>
@@ -510,6 +511,47 @@
             <tbody id="report-rows"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <section id="pipeline-view" aria-labelledby="pipeline-title" hidden>
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">Orchestration</p>
+          <h1 id="pipeline-title">Pipeline Control</h1>
+          <p class="muted">Trigger Medallion stages individually, run end-to-end, or run the AI agent on all pending alerts.</p>
+        </div>
+      </div>
+
+      <div class="panel" style="padding: 20px;">
+        <div style="margin-bottom: 16px;">
+          <label for="pipeline-batch-id">Optional Batch ID</label>
+          <input id="pipeline-batch-id" type="text" placeholder="Leave blank for auto/latest" autocomplete="off" style="max-width: 320px;">
+        </div>
+
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Run Bronze</button>
+          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Run Silver</button>
+          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Run Gold</button>
+          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/agent', this, { only_pending: true })">4. Run Agent (All Pending)</button>
+          <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">Run All (End-to-End)</button>
+        </div>
+
+        <hr style="border: 0; border-top: 1px solid var(--line); margin: 20px 0;">
+        <h3 style="margin-top: 0;">Investigate Single Alert</h3>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px;">
+          <div>
+            <label for="single-alert-id">Alert ID</label>
+            <input id="single-alert-id" type="text" placeholder="e.g. ALT-202609-001" autocomplete="off" style="min-width: 240px;">
+          </div>
+          <label style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
+            <input id="single-alert-force" type="checkbox"> Force reinvestigate (even if already investigated)
+          </label>
+          <button class="button" type="button" onclick="triggerSingleAlertFromPanel(this)">Investigate Alert</button>
+        </div>
+
+        <div id="pipeline-status" class="state" role="status" hidden></div>
+        <pre id="pipeline-output" style="background: #f6f8fa; padding: 12px; border-radius: 6px; overflow: auto; max-height: 360px;" hidden></pre>
       </div>
     </section>
 
@@ -1355,6 +1397,15 @@
           review.href = `#review/${encodeURIComponent(alert.alert_id)}`;
           review.setAttribute("aria-label", `Human review for ${alert.alert_id}`);
           actionCell.append(document.createTextNode(" "), review);
+          const reinvestigateBtn = element("button", "Reinvestigate", "button");
+          reinvestigateBtn.type = "button";
+          reinvestigateBtn.onclick = () => investigateSingleAlert(alert.alert_id, false, reinvestigateBtn);
+          actionCell.append(document.createTextNode(" "), reinvestigateBtn);
+        } else if (alert.alert_id) {
+          const investigateBtn = element("button", "Investigate", "button");
+          investigateBtn.type = "button";
+          investigateBtn.onclick = () => investigateSingleAlert(alert.alert_id, true, investigateBtn);
+          actionCell.append(investigateBtn);
         } else {
           actionCell.append(element("span", "No report yet", "muted"));
         }
@@ -1468,13 +1519,24 @@
     function navigate() {
       const isAnalyst = location.hash === "#analyst";
       const isAdmin = location.hash === "#admin" || location.hash.startsWith("#admin/");
-      const isReport = !isAdmin && !isAnalyst;
+      const isPipeline = location.hash === "#pipeline";
+      const isReport = !isAdmin && !isAnalyst && !isPipeline;
 
       $("analyst-view").hidden = true;
       $("admin-view").hidden = !isAdmin;
+      $("pipeline-view").hidden = !isPipeline;
       $("analyst-nav").toggleAttribute("aria-current", isAnalyst);
       $("admin-nav").toggleAttribute("aria-current", isAdmin);
+      $("pipeline-nav").toggleAttribute("aria-current", isPipeline);
       $("reports-nav").toggleAttribute("aria-current", isReport || isAnalyst);
+
+      if (isPipeline) {
+        detailRequest++;
+        adminRequest++;
+        $("library-view").hidden = true;
+        $("report-view").hidden = true;
+        return;
+      }
 
       if (isAnalyst) {
         detailRequest++;
@@ -1814,6 +1876,71 @@
         toggleFloatingChat(false);
       }
     });
+
+    async function triggerPipeline(endpoint, btn, extraPayload = {}) {
+      const statusEl = $("pipeline-status");
+      const outputEl = $("pipeline-output");
+      const batchId = $("pipeline-batch-id").value.trim() || null;
+      const originalText = btn.textContent;
+
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      statusEl.hidden = false;
+      setState(statusEl, "Running pipeline...", `Calling ${endpoint}`);
+      outputEl.hidden = true;
+
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ batch_id: batchId, ...extraPayload }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        setState(statusEl, "Completed", `Finished ${endpoint}`);
+        outputEl.textContent = JSON.stringify(data, null, 2);
+        outputEl.hidden = false;
+        loadAlerts();
+      } catch (err) {
+        setState(statusEl, "Pipeline failed", err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    async function investigateSingleAlert(alertId, onlyPending, btn) {
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = onlyPending ? "Investigating..." : "Reinvestigating...";
+      try {
+        const res = await fetch("/api/pipeline/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ single_alert_id: alertId, only_pending: onlyPending }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        await loadAlerts();
+      } catch (err) {
+        alert(`Failed to investigate ${alertId}: ${err.message}`);
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    function triggerSingleAlertFromPanel(btn) {
+      const alertId = $("single-alert-id").value.trim();
+      if (!alertId) {
+        alert("Please enter an Alert ID.");
+        return;
+      }
+      const force = $("single-alert-force").checked;
+      triggerPipeline("/api/pipeline/agent", btn, {
+        single_alert_id: alertId,
+        only_pending: !force,
+      });
+    }
 
     window.addEventListener("hashchange", navigate);
     restoreChatHistory();

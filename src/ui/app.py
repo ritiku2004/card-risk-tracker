@@ -106,6 +106,7 @@ class TriggerRequest(BaseModel):
     batch_id: Optional[str] = None
     iterations: Optional[int] = 1
     single_alert_id: Optional[str] = None
+    only_pending: Optional[bool] = True
 
 
 class ReviewSubmission(BaseModel):
@@ -560,11 +561,12 @@ async def trigger_agent(req: Optional[TriggerRequest] = None):
     try:
         iterations = req.iterations if req and req.iterations else 1
         single_alert = req.single_alert_id if req else None
+        only_pending = req.only_pending if req and req.only_pending is not None else True
         res = await run_in_threadpool(
             get_orchestrator().run_stage_agent,
             iterations=iterations,
             single_alert_id=single_alert,
-            only_pending=True,
+            only_pending=only_pending,
             batch_id=req.batch_id if req else None,
         )
         return JSONResponse(content=res)
