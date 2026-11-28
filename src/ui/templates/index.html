@@ -525,18 +525,17 @@
       </div>
 
       <div class="panel" style="margin-bottom: 20px;">
-        <div class="filters" style="grid-template-columns: minmax(220px, 320px) 1fr; align-items: end;">
-          <div>
-            <label for="pipeline-batch-id">Optional Batch ID</label>
-            <input id="pipeline-batch-id" type="text" placeholder="Leave blank for auto / latest" autocomplete="off">
-          </div>
-          <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end;">
-            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Run Bronze</button>
-            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Run Silver</button>
-            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Run Gold</button>
+        <div style="padding: 18px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);">
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Bronze</button>
+            <span class="muted" aria-hidden="true">→</span>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Silver</button>
+            <span class="muted" aria-hidden="true">→</span>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Gold</button>
+            <span class="muted" aria-hidden="true">→</span>
             <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/agent', this, { only_pending: true })">4. Run Agent (All Pending)</button>
-            <button class="button primary" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">Run All (End-to-End)</button>
           </div>
+          <button class="button primary" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">▶ Run All (End-to-End)</button>
         </div>
         <div id="pipeline-status" class="state" role="status" hidden></div>
         <pre id="pipeline-output" style="margin: 0 20px 20px; background: #f6f8fa; border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 12px;" hidden></pre>
@@ -1903,7 +1902,7 @@
     async function triggerPipeline(endpoint, btn, extraPayload = {}) {
       const statusEl = $("pipeline-status");
       const outputEl = $("pipeline-output");
-      const batchId = $("pipeline-batch-id").value.trim() || null;
+      const batchId = null;
       const originalText = btn.textContent;
 
       btn.disabled = true;
@@ -2004,11 +2003,6 @@
           btn.type = "button";
           btn.onclick = () => investigateSingleAlert(alert.alert_id, !hasReport, btn);
           actionCell.append(btn);
-          if (hasReport) {
-            const link = element("a", "View report →", "link-button");
-            link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
-            actionCell.append(document.createTextNode(" "), link);
-          }
         }
         row.append(idCell, ruleCell, dateCell, statusCell, actionCell);
         tbody.append(row);
