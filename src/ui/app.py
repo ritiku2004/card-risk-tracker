@@ -7,6 +7,7 @@ import os
 import sys
 import json
 import logging
+from collections import deque
 from typing import Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
@@ -33,6 +34,22 @@ from src.analytics import (
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.ui.app")
+
+# In-memory ring buffer for Pipeline Control live terminal
+_pipeline_logs: deque = deque(maxlen=400)
+
+
+class _MemoryLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            _pipeline_logs.append(self.format(record))
+        except Exception:
+            pass
+
+
+_mem_handler = _MemoryLogHandler()
+_mem_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", datefmt="%H:%M:%S"))
+logging.getLogger().addHandler(_mem_handler)
 
 # Lazy-loaded singletons for pipeline orchestrator and watermark service
 _orchestrator: Optional[PipelineOrchestrator] = None
@@ -517,6 +534,12 @@ async def review_alert(alert_id: str, submission: ReviewSubmission):
         "new_status": status_val,
         "reviewed_at": now_ist,
     })
+
+
+@app.get("/api/pipeline/logs")
+async def get_pipeline_logs():
+    """Returns recent server/pipeline log lines for the Pipeline Control terminal."""
+    return JSONResponse(content={"logs": list(_pipeline_logs)})
 
 
 @app.post("/api/pipeline/bronze")

@@ -540,6 +540,14 @@
         <pre id="pipeline-output" style="margin: 0 20px 20px; background: #f6f8fa; border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow: auto; max-height: 280px; font-size: 12px;" hidden></pre>
       </div>
 
+      <div class="panel" style="margin-bottom: 20px;">
+        <div class="table-heading" style="padding: 12px 20px; border-bottom: 1px solid var(--line);">
+          <h2 style="margin: 0; font-size: 15px;">Live Terminal</h2>
+          <button class="button" type="button" onclick="clearPipelineTerminal()">Clear</button>
+        </div>
+        <pre id="pipeline-terminal" style="margin: 0; padding: 14px 18px; background: #0d1117; color: #e6edf3; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;">Waiting for pipeline activity...</pre>
+      </div>
+
       <div class="panel">
         <div class="filters" style="grid-template-columns: minmax(220px, 320px) 1fr; align-items: end;">
           <div>
@@ -1556,8 +1564,10 @@
         $("report-view").hidden = true;
         if (!libraryLoaded) loadAlerts();
         renderPipelineAlerts();
+        startPipelineLogPolling();
         return;
       }
+      stopPipelineLogPolling();
 
       if (isAnalyst) {
         detailRequest++;
@@ -1947,6 +1957,42 @@
         alert(`Failed to investigate ${alertId}: ${err.message}`);
         btn.disabled = false;
         btn.textContent = originalText;
+      }
+    }
+
+    let pipelineLogTimer = null;
+    let pipelineLogOffset = 0;
+
+    function clearPipelineTerminal() {
+      const term = $("pipeline-terminal");
+      if (term) term.textContent = "";
+    }
+
+    async function fetchPipelineLogs() {
+      try {
+        const res = await fetch("/api/pipeline/logs");
+        if (!res.ok) return;
+        const data = await res.json();
+        const logs = Array.isArray(data.logs) ? data.logs : [];
+        const term = $("pipeline-terminal");
+        if (!term) return;
+        const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+        term.textContent = logs.length ? logs.join("\n") : "Waiting for pipeline activity...";
+        if (atBottom) term.scrollTop = term.scrollHeight;
+      } catch (_) {}
+    }
+
+    function startPipelineLogPolling() {
+      fetchPipelineLogs();
+      if (!pipelineLogTimer) {
+        pipelineLogTimer = setInterval(fetchPipelineLogs, 1500);
+      }
+    }
+
+    function stopPipelineLogPolling() {
+      if (pipelineLogTimer) {
+        clearInterval(pipelineLogTimer);
+        pipelineLogTimer = null;
       }
     }
 
