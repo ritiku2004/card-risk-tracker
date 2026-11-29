@@ -586,6 +586,28 @@
         <div><p class="eyebrow">Execution observability</p><h1 id="admin-title">Admin Panel</h1>
           <p class="muted">Timing and provider-reported token usage for every investigation run.</p></div>
       </div>
+      <div id="admin-batch-summary" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 20px;" hidden>
+        <div class="panel" style="padding: 18px 20px;">
+          <div class="eyebrow" style="margin-bottom: 8px;">Total Batches</div>
+          <div id="summary-total-batches" style="font-size: 28px; font-weight: 700; line-height: 1.2;">0</div>
+          <div class="muted" style="font-size: 12px; margin-top: 4px;">Recorded batch groups</div>
+        </div>
+        <div class="panel" style="padding: 18px 20px;">
+          <div class="eyebrow" style="margin-bottom: 8px;">Total Investigations</div>
+          <div id="summary-total-runs" style="font-size: 28px; font-weight: 700; line-height: 1.2;">0</div>
+          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+        </div>
+        <div class="panel" style="padding: 18px 20px;">
+          <div class="eyebrow" style="margin-bottom: 8px;">Avg Execution Time</div>
+          <div id="summary-avg-time" style="font-size: 28px; font-weight: 700; line-height: 1.2;">—</div>
+          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+        </div>
+        <div class="panel" style="padding: 18px 20px;">
+          <div class="eyebrow" style="margin-bottom: 8px;">Avg Tokens / Run</div>
+          <div id="summary-avg-tokens" style="font-size: 28px; font-weight: 700; line-height: 1.2;">—</div>
+          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+        </div>
+      </div>
       <div id="admin-library" class="panel">
         <div class="table-heading">
           <div>
@@ -888,9 +910,32 @@
         if (requestId !== batchAveragesRequest) return;
         if (!Array.isArray(data.batches)) throw new Error("Invalid batch averages");
         if (!data.batches.length) {
+          $("admin-batch-summary").hidden = true;
           setState($("admin-batch-state"), "No batch metrics found", "Batch averages will appear after investigation runs are recorded.");
           return;
         }
+        let totalRuns = 0;
+        let weightedTokens = 0;
+        let tokenSamples = 0;
+        let weightedDuration = 0;
+        let durationSamples = 0;
+        for (const b of data.batches) {
+          totalRuns += Number(b.investigation_count || 0);
+          if (b.avg_total_tokens != null && b.token_sample_count) {
+            weightedTokens += Number(b.avg_total_tokens) * Number(b.token_sample_count);
+            tokenSamples += Number(b.token_sample_count);
+          }
+          if (b.avg_duration_ms != null && b.duration_sample_count) {
+            weightedDuration += Number(b.avg_duration_ms) * Number(b.duration_sample_count);
+            durationSamples += Number(b.duration_sample_count);
+          }
+        }
+        $("summary-total-batches").textContent = metricValue(data.batches.length);
+        $("summary-total-runs").textContent = metricValue(totalRuns);
+        $("summary-avg-time").textContent = durationSamples ? duration(weightedDuration / durationSamples) : "—";
+        $("summary-avg-tokens").textContent = tokenSamples ? averageValue(weightedTokens / tokenSamples) : "—";
+        $("admin-batch-summary").hidden = false;
+
         const rows = $("admin-batch-rows");
         rows.replaceChildren();
         for (const batch of data.batches) {
