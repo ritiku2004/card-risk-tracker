@@ -586,26 +586,38 @@
         <div><p class="eyebrow">Execution observability</p><h1 id="admin-title">Admin Panel</h1>
           <p class="muted">Timing and provider-reported token usage for every investigation run.</p></div>
       </div>
-      <div id="admin-batch-summary" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-bottom: 20px;" hidden>
+      <div id="admin-batch-summary" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px;" hidden>
         <div class="panel" style="padding: 18px 20px;">
-          <div class="eyebrow" style="margin-bottom: 8px;">Total Batches</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+            <span class="eyebrow" style="margin: 0;">Total Batches</span>
+            <span style="width: 32px; height: 32px; border-radius: 8px; background: #eff6ff; color: #2563eb; display: inline-flex; align-items: center; justify-content: center; font-size: 15px;" aria-hidden="true">▣</span>
+          </div>
           <div id="summary-total-batches" style="font-size: 28px; font-weight: 700; line-height: 1.2;">0</div>
-          <div class="muted" style="font-size: 12px; margin-top: 4px;">Recorded batch groups</div>
+          <div class="muted" style="font-size: 12px; margin-top: 6px;">Recorded batch groups</div>
         </div>
         <div class="panel" style="padding: 18px 20px;">
-          <div class="eyebrow" style="margin-bottom: 8px;">Total Investigations</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+            <span class="eyebrow" style="margin: 0;">Total Investigations</span>
+            <span style="width: 32px; height: 32px; border-radius: 8px; background: #f3e8ff; color: #7c3aed; display: inline-flex; align-items: center; justify-content: center; font-size: 15px;" aria-hidden="true">✓</span>
+          </div>
           <div id="summary-total-runs" style="font-size: 28px; font-weight: 700; line-height: 1.2;">0</div>
-          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+          <div class="muted" style="font-size: 12px; margin-top: 6px;">Across all batches</div>
         </div>
         <div class="panel" style="padding: 18px 20px;">
-          <div class="eyebrow" style="margin-bottom: 8px;">Avg Execution Time</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+            <span class="eyebrow" style="margin: 0;">Avg Execution Time</span>
+            <span style="width: 32px; height: 32px; border-radius: 8px; background: #fef3c7; color: #d97706; display: inline-flex; align-items: center; justify-content: center; font-size: 15px;" aria-hidden="true">⏱</span>
+          </div>
           <div id="summary-avg-time" style="font-size: 28px; font-weight: 700; line-height: 1.2;">—</div>
-          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+          <div class="muted" style="font-size: 12px; margin-top: 6px;">End-to-end latency</div>
         </div>
         <div class="panel" style="padding: 18px 20px;">
-          <div class="eyebrow" style="margin-bottom: 8px;">Avg Tokens / Run</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+            <span class="eyebrow" style="margin: 0;">Avg Tokens / Run</span>
+            <span style="width: 32px; height: 32px; border-radius: 8px; background: #dcfce7; color: #16a34a; display: inline-flex; align-items: center; justify-content: center; font-size: 15px;" aria-hidden="true">⚡</span>
+          </div>
           <div id="summary-avg-tokens" style="font-size: 28px; font-weight: 700; line-height: 1.2;">—</div>
-          <div class="muted" style="font-size: 12px; margin-top: 4px;">Across all batches</div>
+          <div class="muted" style="font-size: 12px; margin-top: 6px;">Prompt + output footprint</div>
         </div>
       </div>
       <div id="admin-library" class="panel">
