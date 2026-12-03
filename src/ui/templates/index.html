@@ -940,12 +940,28 @@
         </div>
         <div class="report-layout">
           <div class="report-main">
+            <section class="panel section">
+              <p class="section-kicker">Alert context</p><h2>What this alert is for</h2>
+              <div class="rule-box">
+                <h3 id="rule-name"></h3><p id="rule-description" class="muted"></p>
+                <div class="rule-values"><div><span id="observed-label" class="rule-value-label"></span><span id="observed-value" class="rule-value"></span></div><div><span id="threshold-label" class="rule-value-label"></span><span id="threshold-value" class="rule-value"></span></div></div>
+              </div>
+            </section>
             <section class="panel section decision">
               <p class="section-kicker">Agent assessment</p>
               <div class="decision-badges"><span id="report-recommendation" class="badge"></span><span id="report-confidence" class="badge"></span></div>
               <h2>Investigation summary</h2><p id="report-summary"></p>
               <div class="notice">This is an AI recommendation, not a final decision. Decisions are recorded through human review.</div>
             </section>
+
+            <section class="panel section">
+              <p class="section-kicker">Understanding confidence</p><h2>Agent confidence</h2>
+              <p id="confidence-reason"></p>
+              <p class="side-note">This is the agent's assessment of its recommendation, not a probability of fraud. Limitations and failed checks may reduce it.</p>
+            </section>
+            <section class="panel section"><p class="section-kicker">Findings</p><h2>Red flags</h2><div id="red-flags"></div></section>
+            <section class="panel section"><p class="section-kicker">Supporting records</p><h2>Evidence cited</h2><p class="side-note">Citations identify source records; they do not independently confirm that each stated fact is accurate.</p><div id="evidence"></div></section>
+            <section id="questions-section" class="panel section" hidden><p class="section-kicker">Next steps</p><h2>Suggested customer questions</h2><div id="questions"></div></section>
             <section class="panel section" id="human-review">
               <p class="section-kicker">Human review</p>
               <h2>Review the recommendation</h2>
@@ -960,22 +976,6 @@
                 <div class="review-actions"><button id="review-submit" class="button" type="submit">Submit review</button><button id="review-cancel" class="button" type="button">Cancel</button></div>
               </form>
             </section>
-            <section class="panel section">
-              <p class="section-kicker">Understanding confidence</p><h2>Agent confidence</h2>
-              <p id="confidence-reason"></p>
-              <p class="side-note">This is the agent's assessment of its recommendation, not a probability of fraud. Limitations and failed checks may reduce it.</p>
-            </section>
-            <section class="panel section">
-              <p class="section-kicker">Alert context</p><h2>Why this alert was triggered</h2>
-              <div class="rule-box">
-                <h3 id="rule-name"></h3><p id="rule-description" class="muted"></p>
-                <div class="rule-values"><div><span id="observed-label" class="rule-value-label"></span><span id="observed-value" class="rule-value"></span></div><div><span id="threshold-label" class="rule-value-label"></span><span id="threshold-value" class="rule-value"></span></div></div>
-              </div>
-            </section>
-            <section class="panel section"><p class="section-kicker">Findings</p><h2>Red flags</h2><div id="red-flags"></div></section>
-            <section class="panel section"><p class="section-kicker">Supporting records</p><h2>Evidence cited</h2><p class="side-note">Citations identify source records; they do not independently confirm that each stated fact is accurate.</p><div id="evidence"></div></section>
-            <section class="panel section"><p class="section-kicker">Investigation</p><h2>Leads followed</h2><div id="leads"></div></section>
-            <section id="questions-section" class="panel section" hidden><p class="section-kicker">Next steps</p><h2>Suggested customer questions</h2><div id="questions"></div></section>
           </div>
           <aside class="report-aside">
             <section class="panel section">
@@ -1797,7 +1797,6 @@
       $("threshold-value").textContent = formattedValue(alert.threshold_value, rule.unit);
       renderList("red-flags", dossier.red_flags, "No red flags were recorded.");
       renderEvidence(dossier.evidence);
-      renderList("leads", dossier.leads_followed, "No leads were recorded.");
       $("questions-section").hidden = run.recommendation !== "VERIFY";
       renderList("questions", dossier.customer_questions, "No customer questions were provided.");
       if ($("chat-context-banner")) {
