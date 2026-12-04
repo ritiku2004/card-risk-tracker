@@ -20,7 +20,7 @@ class InvestigationDossier(BaseModel):
     )
     evidence: List[EvidenceItem] = Field(
         default_factory=list,
-        description="List of cited records. Every claimed fact must have an entry."
+        description="Only the most relevant cited records needed to support the investigation conclusion. Exclude duplicate, routine, or unrelated records."
     )
     recommendation: Literal["CLEAR", "VERIFY", "ESCALATE"] = Field(
         default="ESCALATE",
@@ -30,9 +30,11 @@ class InvestigationDossier(BaseModel):
         default_factory=list,
         description="Warning signs and risk indicators found, each tied to cited evidence. If non-empty, recommendation cannot be CLEAR."
     )
-    summary: str = Field(
-        default="",
-        description="2 to 3 plain English sentences explaining what happened and why this recommendation was reached"
+    summary: List[str] = Field(
+        default_factory=list,
+        min_length=1,
+        max_length=5,
+        description="3 to 5 concise bullet points covering the anomaly, material findings, and reason for the recommendation. Do not repeat the red flags or evidence section."
     )
     customer_questions: List[str] = Field(
         default_factory=list,
@@ -61,8 +63,34 @@ class InvestigationDossier(BaseModel):
         if "alert_id" not in data or not data["alert_id"]:
             data["alert_id"] = data.get("investigation_id") or "UNKNOWN_ALERT"
 
-        if "summary" not in data or not data["summary"]:
-            data["summary"] = data.get("analyst_summary") or data.get("explanation") or data.get("reason") or "Investigation completed."
+        raw_summary = data.get("summary") or data.get("analyst_summary") or data.get("explanation") or data.get("reason")
+        if isinstance(raw_summary, list):
+            summary_items = [str(item).strip().lstrip("-•* ").strip() for item in raw_summary]
+        else:
+            summary_text = str(raw_summary).strip() if raw_summary else "Investigation completed."
+            summary_items = [item.strip().lstrip("-•* ").strip() for item in summary_text.replace("\r", "").split("\n") if item.strip()] if "\n" in summary_text else [item.strip() for item in summary_text.split(".") if item.strip()]
+        data["summary"] = list(dict.fromkeys(item for item in summary_items if item))[:5] or ["Investigation completed."]
+
+        red_flags = data.get("red_flags") or []
+        if isinstance(red_flags, list):
+            data["red_flags"] = list(dict.fromkeys(str(flag).strip() for flag in red_flags if str(flag).strip()))
+
+        evidence_items = data.get("evidence") or []
+        if isinstance(evidence_items, list):
+            deduplicated_evidence = []
+            seen = set()
+            for item in evidence_items:
+                if not isinstance(item, dict):
+                    continue
+                key = (
+                    str(item.get("source") or item.get("table") or item.get("source_table") or "").strip().lower(),
+                    str(item.get("record_id") or item.get("id") or item.get("recordId") or "").strip(),
+                    str(item.get("fact") or item.get("observation") or item.get("finding") or item.get("notes") or item.get("description") or "").strip(),
+                )
+                if key not in seen:
+                    seen.add(key)
+                    deduplicated_evidence.append(item)
+            data["evidence"] = deduplicated_evidence[:8]
 
         confidence = str(data.get("confidence") or "").strip().upper()
         reason = data.get("confidence_reason") or data.get("justification")

@@ -1,0 +1,70 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment Variables
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+service_account*.json
+
+# Build Files
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# VS Code / IDE
+.vscode/
+.idea/
+
+# OS Files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Cloud Shell / User Files
+.bash_history
+.bash_logout
+.bashrc
+.profile
+.gitconfig
+.sudo_as_admin_successful
+README-cloudshell.txt
+
+# Cloud Shell Caches
+.cache/
+.codeoss/
+.config/
+.local/
+.npm/
+.rustup/
+.docker/
+.gemini/
+
+# GCP
+.gcloud/
+.bq/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Temporary Files
+tmp/
+temp/
+*.tmp

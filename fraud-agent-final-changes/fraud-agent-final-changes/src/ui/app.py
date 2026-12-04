@@ -7,6 +7,7 @@ import os
 import sys
 import json
 import logging
+from collections import deque
 from typing import Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
@@ -33,6 +34,22 @@ from src.analytics import (
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("card_risk.ui.app")
+
+# In-memory ring buffer for Pipeline Control live terminal
+_pipeline_logs: deque = deque(maxlen=400)
+
+
+class _MemoryLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            _pipeline_logs.append(self.format(record))
+        except Exception:
+            pass
+
+
+_mem_handler = _MemoryLogHandler()
+_mem_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", datefmt="%H:%M:%S"))
+logging.getLogger().addHandler(_mem_handler)
 
 # Lazy-loaded singletons for pipeline orchestrator and watermark service
 _orchestrator: Optional[PipelineOrchestrator] = None
@@ -106,6 +123,7 @@ class TriggerRequest(BaseModel):
     batch_id: Optional[str] = None
     iterations: Optional[int] = 1
     single_alert_id: Optional[str] = None
+    only_pending: Optional[bool] = True
 
 
 class ReviewSubmission(BaseModel):
@@ -251,6 +269,47 @@ async def get_alert_detail(alert_id: str):
         alert_data["latest_run"] = None
 
     return JSONResponse(content=alert_data)
+
+
+@app.get("/api/evalhub/investigate")
+def get_evalhub_investigation(run_id: str = Query(..., min_length=1, max_length=128)):
+    """Return the saved dossier for one completed agent run."""
+    clean_id = run_id.strip()
+    if not clean_id:
+        raise HTTPException(status_code=422, detail="run_id must not be blank.")
+
+    table_id = os.environ.get("AGENT_RUNS_TABLE", "card_gold.agent_runs")
+    query = f"""
+    SELECT recommendation, run_status, TO_JSON_STRING(output_json) AS output_json_str
+    FROM `{table_id}`
+    WHERE run_id = @run_id
+    LIMIT 1
+    """
+    try:
+        rows = get_bq_client().execute_query(
+            query, parameters=[bigquery.ScalarQueryParameter("run_id", "STRING", clean_id)]
+        )
+    except Exception:
+        logger.exception("Could not retrieve agent run %s for EvalHub", clean_id)
+        raise HTTPException(status_code=503, detail="Unable to retrieve the agent run.")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Agent run not found.")
+    if len(rows) != 1:
+        logger.error("Multiple agent runs found for run_id %s", clean_id)
+        raise HTTPException(status_code=500, detail="Agent run ID is not unique.")
+    run = rows[0]
+    if run.get("recommendation") == "FAILED" or run.get("run_status") not in (None, "completed"):
+        raise HTTPException(status_code=409, detail="Agent run is not completed.")
+
+    try:
+        dossier = json.loads(run["output_json_str"])
+        if not isinstance(dossier, dict) or not isinstance(dossier.get("recommendation"), str):
+            raise ValueError("Stored dossier must be an object with a recommendation.")
+    except (KeyError, TypeError, ValueError):
+        logger.exception("Invalid saved dossier for agent run %s", clean_id)
+        raise HTTPException(status_code=500, detail="Unable to read the investigation dossier.")
+    return dossier
+
 
 
 _RUN_KEY_SQL = """COALESCE(run_id, CONCAT('legacy-', TO_HEX(SHA256(
@@ -477,6 +536,12 @@ async def review_alert(alert_id: str, submission: ReviewSubmission):
     })
 
 
+@app.get("/api/pipeline/logs")
+async def get_pipeline_logs():
+    """Returns recent server/pipeline log lines for the Pipeline Control terminal."""
+    return JSONResponse(content={"logs": list(_pipeline_logs)})
+
+
 @app.post("/api/pipeline/bronze")
 async def trigger_bronze(req: Optional[TriggerRequest] = None):
     """Triggers Stage 1: GCS Delta Ingestion into Bronze."""
@@ -519,11 +584,12 @@ async def trigger_agent(req: Optional[TriggerRequest] = None):
     try:
         iterations = req.iterations if req and req.iterations else 1
         single_alert = req.single_alert_id if req else None
+        only_pending = req.only_pending if req and req.only_pending is not None else True
         res = await run_in_threadpool(
             get_orchestrator().run_stage_agent,
             iterations=iterations,
             single_alert_id=single_alert,
-            only_pending=True,
+            only_pending=only_pending,
             batch_id=req.batch_id if req else None,
         )
         return JSONResponse(content=res)

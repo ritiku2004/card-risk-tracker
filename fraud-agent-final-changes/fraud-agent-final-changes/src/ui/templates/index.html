@@ -1,0 +1,3235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Investigation Reports | Card Risk Tracker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --surface-hover: #f1f5f9;
+      --ink: #0f172a;
+      --ink-secondary: #334155;
+      --muted: #64748b;
+      --subtle: #94a3b8;
+      --border: #e2e8f0;
+      --border-subtle: #eef2f6;
+      --border-strong: #cbd5e1;
+
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-subtle: #eff6ff;
+      --primary-border: #bfdbfe;
+
+      --success: #059669;
+      --success-bg: #ecfdf5;
+      --success-border: #a7f3d0;
+
+      --warning: #d97706;
+      --warning-bg: #fffbeb;
+      --warning-border: #fde68a;
+
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+
+      --radius-xs: 6px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-full: 9999px;
+
+      --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-sm: 0 2px 8px -2px rgba(15, 23, 42, 0.06), 0 1px 3px -1px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 10px 24px -6px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 20px 48px -12px rgba(15, 23, 42, 0.18), 0 8px 20px -6px rgba(15, 23, 42, 0.08);
+
+      --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(37, 99, 235, 0.05), transparent),
+        var(--bg);
+      color: var(--ink);
+      font: 400 14px/1.55 var(--font);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    ::selection { background: #dbeafe; color: #1e3a8a; }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    button, input, select, textarea { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+
+    /* Topbar & Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1380px;
+      min-height: 64px;
+      margin: 0 auto;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #0f172a 0%, #2563eb 100%);
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+    }
+    .brand-title {
+      display: block;
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .brand-subtitle {
+      display: block;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .navigation {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .navigation a {
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: none;
+      transition: all 0.16s ease;
+    }
+    .navigation a:hover {
+      background: var(--surface-hover);
+      color: var(--ink);
+    }
+    .navigation a[aria-current="page"] {
+      background: var(--primary-subtle);
+      border-color: var(--primary-border);
+      color: var(--primary);
+    }
+
+    /* Main Container & Typography */
+    main {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 28px 28px 72px;
+    }
+    h1, h2, h3, h4, p { margin-top: 0; }
+    h1 {
+      font-size: clamp(24px, 2.4vw, 30px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      margin-bottom: 6px;
+      color: var(--ink);
+    }
+    h2 {
+      font-size: 16.5px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+      color: var(--ink);
+    }
+    h3 {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--ink-secondary);
+    }
+    .eyebrow {
+      margin: 0 0 6px;
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .section-kicker {
+      margin: 0 0 5px;
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .muted, .side-note { color: var(--muted); }
+    .side-note { font-size: 12px; line-height: 1.55; }
+    .mono { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--ink-secondary); }
+    .run-id { font-family: var(--mono); font-size: 11.5px; }
+
+    /* Buttons */
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 7px 13px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+      box-shadow: var(--shadow-xs);
+      transition: all 0.16s ease;
+    }
+    .button:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      border-color: #94a3b8;
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+    }
+    .button:active:not(:disabled) { transform: translateY(1px); }
+    .button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .button.primary {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      border-color: #1d4ed8;
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+    }
+    .button.primary:hover:not(:disabled) {
+      background: #1e40af;
+      border-color: #1e40af;
+      color: #ffffff;
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
+    }
+    .button-sm {
+      min-height: 28px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+    }
+    .link-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: none;
+      border: 0;
+      padding: 4px 0;
+      color: var(--primary);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .link-button:hover { color: var(--primary-hover); text-decoration: underline; }
+
+    /* Cards & Panels */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .panel-spaced { margin-bottom: 20px; }
+    .section { padding: 20px 24px; overflow-wrap: anywhere; }
+
+    /* Hero Banner */
+    .workspace-hero {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.65fr);
+      align-items: center;
+      min-height: 252px;
+      margin-bottom: 18px;
+      padding: 34px 40px;
+      border-radius: var(--radius-lg);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: #ffffff;
+      background:
+        radial-gradient(circle at 82% 20%, rgba(59, 130, 246, 0.28), transparent 32%),
+        radial-gradient(circle at 12% 110%, rgba(37, 99, 235, 0.24), transparent 40%),
+        linear-gradient(120deg, #0f172a 0%, #1e293b 55%, #1e3a8a 100%);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .workspace-copy { position: relative; z-index: 2; max-width: 640px; }
+    .workspace-copy .eyebrow { color: #93c5fd; letter-spacing: 0.12em; margin-bottom: 10px; }
+    .workspace-copy h1 {
+      color: #ffffff;
+      font-size: clamp(28px, 3.4vw, 42px);
+      letter-spacing: -0.04em;
+      line-height: 1.08;
+      margin-bottom: 12px;
+    }
+    .workspace-copy h1 span { color: #93c5fd; }
+    .workspace-copy > p:not(.eyebrow) {
+      max-width: 540px;
+      margin-bottom: 20px;
+      color: #cbd5e1;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+    .hero-actions .button {
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #0f172a;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+    }
+    .hero-actions .button:hover { background: #eff6ff; color: #1d4ed8; transform: translateY(-1px); }
+    .hero-note { display: inline-flex; align-items: center; gap: 8px; color: #cbd5e1; font-size: 12px; font-weight: 500; }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18);
+    }
+
+    .hero-visual { position: relative; min-height: 185px; display: grid; place-items: center; }
+    .visual-orbit {
+      position: absolute;
+      border: 1px solid rgba(147, 197, 253, 0.22);
+      border-radius: 50%;
+      transform: rotate(-24deg);
+    }
+    .orbit-one { width: 185px; height: 130px; }
+    .orbit-two { width: 235px; height: 170px; transform: rotate(32deg); border-color: rgba(147, 197, 253, 0.12); }
+    .visual-core {
+      width: 108px;
+      height: 108px;
+      border-radius: 26px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      color: #dbeafe;
+      font-size: 8px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-align: center;
+      background: linear-gradient(145deg, rgba(59, 130, 246, 0.35), rgba(15, 23, 42, 0.85));
+      border: 1px solid rgba(191, 219, 254, 0.35);
+      box-shadow: 0 0 44px rgba(59, 130, 246, 0.25), inset 0 1px rgba(255, 255, 255, 0.18);
+      transform: rotate(-6deg);
+    }
+    .visual-core-mark { font-size: 30px; font-weight: 800; color: #ffffff; line-height: 1; }
+    .visual-chip {
+      position: absolute;
+      z-index: 1;
+      padding: 6px 10px;
+      border: 1px solid rgba(191, 219, 254, 0.26);
+      border-radius: var(--radius-xs);
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(8px);
+      color: #e0f2fe;
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+    }
+    .chip-top { top: 18px; right: 4px; }
+    .chip-bottom { bottom: 16px; left: 0; }
+
+    /* KPI / Metric Strip */
+    .welcome-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 32px;
+    }
+    .welcome-metric {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 82px;
+      padding: 16px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+    .welcome-metric:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-md);
+    }
+    .metric-icon {
+      flex: 0 0 38px;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      background: var(--primary-subtle);
+      color: var(--primary);
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .metric-icon-amber { background: var(--warning-bg); color: var(--warning); }
+    .metric-icon-red { background: var(--danger-bg); color: var(--danger); }
+    .metric-icon-green { background: var(--success-bg); color: var(--success); }
+    .welcome-metric small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .welcome-metric strong {
+      display: block;
+      margin-top: 2px;
+      color: var(--ink);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Section & Page Headers */
+    .workspace-section-heading, .page-intro {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .page-intro {
+      padding-bottom: 16px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .workspace-section-heading h2 { font-size: 19px; margin-bottom: 3px; }
+    .workspace-section-heading p:last-child, .page-intro p:last-child { margin-bottom: 0; font-size: 13px; }
+
+    /* Filters & Forms */
+    .filters, .admin-toolbar {
+      padding: 16px 20px;
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) 190px 190px;
+      gap: 14px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+    .pipeline-filter-grid {
+      grid-template-columns: minmax(220px, 340px) 1fr;
+      align-items: end;
+    }
+    .pipeline-pagination-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .admin-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      border-top: 1px solid var(--border);
+    }
+    .admin-toolbar > div { flex: 1; min-width: 200px; max-width: 380px; }
+
+    label {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--ink-secondary);
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    input, select, textarea {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      box-shadow: var(--shadow-xs);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    textarea { height: auto; min-height: 92px; padding: 10px 12px; resize: vertical; }
+    input:hover, select:hover, textarea:hover { border-color: #94a3b8; }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--primary);
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    input::placeholder, textarea::placeholder { color: var(--subtle); }
+
+    /* Tables */
+    .table-heading {
+      min-height: 52px;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .table-heading h2 { margin: 0; font-size: 14.5px; }
+    .table-heading p { margin: 4px 0 0; font-size: 12px; max-width: 820px; }
+    .table-heading span { font-size: 12px; font-weight: 500; }
+
+    .table-wrap { overflow-x: auto; max-width: 100%; }
+    table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; }
+    th {
+      padding: 11px 18px;
+      background: var(--surface-subtle);
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--border);
+    }
+    td {
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      white-space: nowrap;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    tbody tr { transition: background 0.14s ease; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: #f8fafc; }
+
+    .rule-subtitle { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; font-family: var(--font); }
+    .action-group { display: inline-flex; align-items: center; gap: 8px; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid transparent;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.03em;
+    }
+    .badge-clear, .badge-high { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
+    .badge-verify, .badge-medium { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+    .badge-escalate, .badge-low { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+    .badge-unknown { color: var(--ink-secondary); background: var(--surface-hover); border-color: var(--border-strong); }
+
+    /* Empty / Loading / Error States */
+    .state { text-align: center; padding: 48px 20px; color: var(--muted); }
+    .state strong { display: block; color: var(--ink); font-size: 14.5px; margin-bottom: 4px; }
+    .state p { margin: 0; font-size: 13px; }
+    .state.error strong { color: var(--danger); }
+    .state .button { margin-top: 14px; }
+
+    /* Pipeline Orchestration View */
+    .pipeline-bar {
+      padding: 18px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    }
+    .pipeline-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pipeline-step-arrow { color: var(--subtle); font-weight: 600; }
+    .pipeline-output-box {
+      margin: 0 20px 20px;
+      padding: 14px 16px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--ink-secondary);
+      font: 12px/1.5 var(--mono);
+      max-height: 280px;
+      overflow: auto;
+    }
+    .terminal-wrap { background: #0f172a; }
+    .terminal-header {
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #1e293b;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .terminal-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+      color: #f8fafc;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .terminal-dots { display: inline-flex; gap: 5px; }
+    .terminal-dots span { width: 8px; height: 8px; border-radius: 50%; background: #475569; }
+    .terminal-dots span:first-child { background: #ef4444; }
+    .terminal-dots span:nth-child(2) { background: #f59e0b; }
+    .terminal-dots span:nth-child(3) { background: #22c55e; }
+    .terminal-clear-btn {
+      min-height: 28px;
+      padding: 4px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: var(--radius-xs);
+      background: rgba(255, 255, 255, 0.06);
+      color: #cbd5e1;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .terminal-clear-btn:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+    .pipeline-terminal {
+      margin: 0;
+      padding: 16px 20px;
+      height: 240px;
+      overflow-y: auto;
+      background: #0f172a;
+      color: #e2e8f0;
+      font: 12px/1.6 var(--mono);
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-radius: 0;
+    }
+
+    /* Admin Observability Panel */
+    .admin-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .admin-kpi-card {
+      padding: 18px 20px;
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+    .admin-kpi-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-md);
+    }
+    .admin-kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .admin-kpi-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+    }
+    .admin-kpi-value {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    .admin-kpi-sub { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+    .batch-metric { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+    .batch-metric span { color: var(--ink); font-weight: 650; }
+    .batch-metric small { color: var(--muted); font-size: 11px; white-space: normal; }
+
+    #admin-table-wrap { max-height: 600px; }
+    #admin-table-wrap table { min-width: 1080px; }
+    #admin-table-wrap thead th { position: sticky; top: 0; z-index: 3; }
+    #admin-table-wrap th:nth-child(n+4):nth-child(-n+10),
+    #admin-table-wrap td:nth-child(n+4):nth-child(-n+10) { text-align: right; }
+    #admin-table-wrap td:nth-child(10) { color: var(--primary); font-weight: 700; }
+
+    .pagination {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--surface-subtle);
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+
+    /* Admin Run Detail & Accordions */
+    .admin-stack { display: grid; gap: 16px; }
+    .compact-ribbon {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+      margin: 16px 0 12px;
+    }
+    .compact-pill {
+      padding: 10px 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    .compact-pill small {
+      display: block;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .compact-pill strong {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink);
+      font-size: 15.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+      margin: 8px 0;
+    }
+    .metric {
+      padding: 10px 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    .metric span { display: block; font-size: 11px; color: var(--muted); }
+    .metric strong { display: block; font-size: 16px; font-weight: 700; margin-top: 2px; color: var(--ink); }
+    .metric small { display: block; color: var(--subtle); font-size: 10.5px; margin-top: 2px; }
+
+    details {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      overflow: hidden;
+    }
+    details[open] { border-color: var(--border-strong); }
+    summary {
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--surface-subtle);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.14s ease;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::before {
+      content: "▸";
+      display: inline-block;
+      width: 16px;
+      color: var(--subtle);
+      font-size: 12px;
+      transition: transform 0.15s ease;
+    }
+    details[open] > summary::before { transform: rotate(90deg); color: var(--primary); }
+    summary:hover { background: var(--surface-hover); }
+    .details-content { padding: 14px 16px; border-top: 1px solid var(--border-subtle); background: var(--surface); }
+
+    .turn-card summary { justify-content: space-between; }
+    .turn-badge {
+      padding: 2px 8px;
+      border-radius: var(--radius-full);
+      background: var(--primary-subtle);
+      border: 1px solid var(--primary-border);
+      color: var(--primary);
+      font: 600 11px var(--mono);
+    }
+    .tool-subcard summary { background: var(--surface); font-size: 12.5px; }
+    pre {
+      max-height: 280px;
+      overflow: auto;
+      margin: 8px 0 0;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      background: #0f172a;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: 11.5px/1.5 var(--mono);
+    }
+
+    /* Investigation Report View */
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 16px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .back:hover { color: var(--ink); }
+    .report-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .metadata {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+    .report-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 290px;
+      gap: 20px;
+      align-items: start;
+    }
+    .report-main, .report-aside { display: grid; gap: 16px; min-width: 0; }
+    .decision {
+      border-left: 4px solid var(--success);
+      background: linear-gradient(120deg, #ffffff 0%, #f8fffc 100%);
+    }
+    .decision-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .rule-box {
+      margin-top: 12px;
+      padding: 16px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    .rule-values { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-top: 12px; }
+    .rule-value-label {
+      display: block;
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .rule-value { display: block; margin-top: 3px; font-size: 15px; font-weight: 700; color: var(--ink); }
+
+    .report-main > .panel:has(#red-flags) {
+      border-color: var(--danger-border);
+      background: linear-gradient(180deg, #ffffff 0%, #fffafa 100%);
+    }
+    .report-main > .panel:has(#red-flags) h2 { color: #b91c1c; }
+    .report-main > .panel:has(#red-flags) .section-kicker { color: #dc2626; }
+    #red-flags { color: #991b1b; }
+    #red-flags .list li::marker { color: var(--danger); }
+
+    .list { margin: 8px 0 0; padding-left: 20px; }
+    .list li { margin: 6px 0; padding-left: 2px; }
+
+    /* Tabular Evidence Cited */
+    .evidence-table-wrap {
+      margin-top: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow-x: auto;
+      background: var(--surface);
+    }
+    .evidence-table {
+      width: 100%;
+      min-width: 560px;
+      border-collapse: collapse;
+    }
+    .evidence-table th {
+      padding: 10px 14px;
+      font-size: 10.5px;
+    }
+    .evidence-table td {
+      padding: 11px 14px;
+      vertical-align: top;
+      white-space: nowrap;
+      font-size: 12.5px;
+    }
+    .evidence-fact-cell {
+      white-space: normal !important;
+      min-width: 280px;
+      color: var(--ink) !important;
+      line-height: 1.5;
+    }
+    .evidence-id-cell {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted) !important;
+      overflow-wrap: anywhere;
+    }
+
+    .notice {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--success-bg);
+      border: 1px solid var(--success-border);
+      color: #065f46;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    #human-review { scroll-margin-top: 84px; }
+    .review-form { display: grid; gap: 14px; margin-top: 14px; max-width: 560px; }
+    .review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .review-message { margin: 0; color: var(--danger); font-size: 12.5px; font-weight: 500; }
+
+    /* Footer */
+    .footer {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 0 28px 32px;
+      color: var(--subtle);
+      font-size: 12px;
+    }
+
+    /* Floating AI Analyst Chatbot */
+    .floating-chat-toggle {
+      position: fixed;
+      bottom: 24px;
+      right: 26px;
+      z-index: 1000;
+      height: 48px;
+      padding: 0 20px 0 16px;
+      border-radius: var(--radius-full);
+      background: linear-gradient(135deg, #0f172a 0%, #2563eb 100%);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-weight: 600;
+      font-size: 13.5px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(0, 0, 0, 0.1);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease;
+      user-select: none;
+    }
+    .floating-chat-toggle:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 32px rgba(37, 99, 235, 0.38);
+    }
+    .floating-chat-toggle.is-active {
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+    }
+    .floating-chat-status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+      animation: pulse-green 2s infinite;
+      flex-shrink: 0;
+    }
+    @keyframes pulse-green {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+      70% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+    .floating-chat-icon { display: flex; align-items: center; color: #93c5fd; }
+    .floating-chat-toggle:hover .floating-chat-icon { color: #ffffff; }
+    .floating-chat-label { letter-spacing: -0.01em; white-space: nowrap; }
+
+    .floating-chat-widget {
+      position: fixed;
+      bottom: 84px;
+      right: 26px;
+      z-index: 1000;
+      width: 450px;
+      max-width: calc(100vw - 32px);
+      height: 620px;
+      max-height: calc(100vh - 104px);
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(14px) scale(0.97);
+      transform-origin: bottom right;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), width 0.22s ease, height 0.22s ease;
+    }
+    .floating-chat-widget.is-open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+    .floating-chat-widget.is-expanded { width: 780px; height: 720px; max-height: calc(100vh - 104px); }
+
+    .floating-chat-header {
+      padding: 13px 16px;
+      background: #0f172a;
+      color: #ffffff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      user-select: none;
+    }
+    .floating-chat-title-group { display: flex; align-items: center; gap: 10px; }
+    .floating-chat-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+      display: grid;
+      place-items: center;
+      color: #ffffff;
+      font-size: 16px;
+    }
+    .floating-chat-title { font-size: 13.5px; font-weight: 650; color: #f8fafc; }
+    .floating-chat-subtitle { font-size: 11px; color: #93c5fd; display: flex; align-items: center; gap: 6px; }
+    .floating-chat-controls { display: flex; align-items: center; gap: 4px; }
+    .chat-ctrl-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-xs);
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .chat-ctrl-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+
+    .chat-context-banner {
+      background: var(--success-bg);
+      border-bottom: 1px solid var(--success-border);
+      padding: 7px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      color: #065f46;
+    }
+    .chat-context-btn {
+      background: #ffffff;
+      border: 1px solid var(--success-border);
+      border-radius: var(--radius-full);
+      padding: 2px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--success);
+    }
+    .chat-context-btn:hover { background: #dcfce7; }
+
+    .floating-chat-chips {
+      padding: 8px 12px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .floating-chat-chips::-webkit-scrollbar { display: none; }
+    .chat-chip {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-full);
+      padding: 4px 11px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .chat-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-subtle); }
+
+    .floating-chat-stream {
+      flex: 1;
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--surface-subtle);
+    }
+    .chat-msg { display: flex; flex-direction: column; max-width: 92%; gap: 6px; animation: fadeIn 0.18s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .chat-msg-user {
+      align-self: flex-end;
+      background: var(--primary);
+      color: #ffffff;
+      padding: 9px 14px;
+      border-radius: 14px 14px 4px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      word-break: break-word;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.22);
+    }
+    .chat-msg-assistant {
+      align-self: flex-start;
+      width: 100%;
+      max-width: 96%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px 14px 14px 4px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow-xs);
+    }
+    .chat-summary-box {
+      background: var(--success-bg);
+      border: 1px solid var(--success-border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .chat-summary-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #065f46;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chat-summary-text { font-size: 13px; color: #064e3b; margin: 0; line-height: 1.45; }
+    .chat-highlights { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .chat-highlight-badge {
+      background: var(--surface-hover);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xs);
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 550;
+      color: var(--ink-secondary);
+    }
+    .chat-table-container {
+      margin: 10px 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xs);
+      overflow-x: auto;
+      max-height: 250px;
+    }
+    .chat-table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 12px; }
+    .chat-table th { background: var(--surface-subtle); position: sticky; top: 0; z-index: 2; padding: 7px 10px; font-size: 10.5px; }
+    .chat-table td { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+
+    .chat-sql-accordion {
+      margin-top: 8px;
+      border: 1px solid #334155;
+      border-radius: var(--radius-xs);
+      background: #0f172a;
+      color: #f8fafc;
+      overflow: hidden;
+    }
+    .chat-sql-summary {
+      padding: 7px 10px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1e293b;
+      color: #cbd5e1;
+      font-weight: 600;
+      font-size: 11.5px;
+    }
+    .chat-sql-summary::before { display: none; }
+    .chat-sql-summary:hover { color: #ffffff; background: #334155; }
+    .chat-sql-code {
+      padding: 10px;
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: #38bdf8;
+      font-size: 11px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .chat-sql-actions {
+      padding: 5px 10px;
+      background: #1e293b;
+      border-top: 1px solid #334155;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .copy-sql-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 4px;
+      color: #e2e8f0;
+      font-size: 10.5px;
+      padding: 2px 8px;
+    }
+    .copy-sql-btn:hover { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
+    .chat-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .chat-meta-tag { display: inline-flex; align-items: center; gap: 4px; }
+
+    .floating-chat-form {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      background: var(--surface);
+      align-items: center;
+    }
+    .floating-chat-input {
+      flex: 1;
+      height: 38px;
+      padding: 0 14px;
+      font-size: 13px;
+      border-radius: var(--radius-full);
+    }
+    .floating-chat-submit {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #ffffff;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+    .floating-chat-submit:hover:not(:disabled) { background: var(--primary-hover); transform: scale(1.04); }
+    .floating-chat-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .clarify-card { background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: var(--radius-sm); padding: 12px 14px; }
+    .clarify-title { font-weight: 650; color: #92400e; font-size: 13px; margin-bottom: 8px; }
+    .clarify-options { display: flex; flex-direction: column; gap: 6px; }
+    .clarify-btn {
+      text-align: left;
+      background: #ffffff;
+      border: 1px solid #fcd34d;
+      border-radius: var(--radius-xs);
+      padding: 6px 12px;
+      font-size: 12.5px;
+      color: #78350f;
+    }
+    .clarify-btn:hover { background: #fef3c7; border-color: #f59e0b; }
+
+    /* Responsive Breakpoints */
+    @media (max-width: 960px) {
+      .topbar-inner, main, .footer { padding-left: 20px; padding-right: 20px; }
+      .workspace-hero { grid-template-columns: minmax(0, 1fr) 210px; padding: 28px; }
+      .welcome-metrics, .admin-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .report-layout { grid-template-columns: minmax(0, 1fr) 250px; }
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner { padding: 10px 16px; flex-wrap: wrap; gap: 10px; }
+      .navigation { width: 100%; overflow-x: auto; padding-bottom: 2px; }
+      main { padding: 20px 16px 56px; }
+      .workspace-hero { display: block; padding: 24px 20px; min-height: 0; }
+      .hero-visual { display: none; }
+      .workspace-section-heading, .page-intro, .report-heading { flex-direction: column; align-items: flex-start; }
+      .filters, .pipeline-filter-grid { grid-template-columns: 1fr; }
+      .pipeline-pagination-bar { justify-content: flex-start; flex-wrap: wrap; }
+      .report-layout { display: block; }
+      .report-aside { margin-top: 16px; }
+
+      /* Mobile Card Transformation for Library Table */
+      #table-wrap table, #table-wrap tbody, #table-wrap tr, #table-wrap td { display: block; min-width: 0; }
+      #table-wrap thead { display: none; }
+      #table-wrap tbody tr { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+      #table-wrap td {
+        display: grid;
+        grid-template-columns: 115px minmax(0, 1fr);
+        align-items: baseline;
+        gap: 8px;
+        white-space: normal;
+        border: 0;
+        padding: 4px 0;
+      }
+      #table-wrap td::before {
+        content: attr(data-label);
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      /* Mobile Card Transformation for Evidence Table */
+      .evidence-table, .evidence-table tbody, .evidence-table tr, .evidence-table td {
+        display: block;
+        min-width: 0;
+      }
+      .evidence-table thead { display: none; }
+      .evidence-table tr { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+      .evidence-table tr:last-child { border-bottom: 0; }
+      .evidence-table td {
+        display: grid;
+        grid-template-columns: 95px minmax(0, 1fr);
+        align-items: baseline;
+        gap: 8px;
+        padding: 4px 0;
+        border: 0;
+      }
+      .evidence-table td::before {
+        content: attr(data-label);
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+      .evidence-fact-cell { min-width: 0; }
+
+      .floating-chat-toggle { right: 16px; bottom: 16px; padding: 0 16px; }
+      .floating-chat-widget, .floating-chat-widget.is-expanded {
+        right: 10px;
+        bottom: 74px;
+        width: calc(100vw - 20px);
+        max-width: none;
+        height: calc(100dvh - 88px);
+        max-height: none;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .welcome-metrics, .admin-summary-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+      .welcome-metric { flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; }
+      .welcome-metric strong { font-size: 20px; }
+      .metadata { flex-direction: column; gap: 4px; }
+    }
+
+    @media print {
+      body { background: #ffffff !important; font-size: 11pt; }
+      .topbar, .footer, .back, .print-button, #library-view, #admin-view, #pipeline-view, #analyst-view, #review-open, #review-form, .floating-chat-widget, .floating-chat-toggle { display: none !important; }
+      main { max-width: none; padding: 0; }
+      .report-layout { display: block; }
+      .panel { box-shadow: none !important; margin-bottom: 14px; break-inside: avoid; }
+      .badge { border: 1px solid #94a3b8; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#" aria-label="Card Risk Tracker reports home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>
+          <span class="brand-title">Card Risk Tracker</span>
+          <span class="brand-subtitle">Investigation reports</span>
+        </span>
+      </a>
+      <nav class="navigation" aria-label="Main navigation">
+        <a id="reports-nav" href="#">Reports</a>
+        <a id="pipeline-nav" href="#pipeline">Pipeline Control</a>
+        <a id="admin-nav" href="#admin">Admin Panel</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Reports Library View -->
+    <section id="library-view" aria-labelledby="library-title">
+      <div class="workspace-hero">
+        <div class="workspace-copy">
+          <p class="eyebrow">CARD RISK INTELLIGENCE · INVESTIGATION WORKSPACE</p>
+          <h1 id="library-title">See the signal.<br><span>Understand the risk.</span></h1>
+          <p>Review triggered alerts, follow the evidence, and record a clear human decision — all in one place.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#pipeline">Open pipeline <span aria-hidden="true">→</span></a>
+            <span class="hero-note"><span class="live-dot" aria-hidden="true"></span> Investigation workspace</span>
+          </div>
+        </div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="visual-orbit orbit-one"></div>
+          <div class="visual-orbit orbit-two"></div>
+          <div class="visual-core"><span class="visual-core-mark">C</span><span>RISK<br>INTELLIGENCE</span></div>
+          <span class="visual-chip chip-top">⌁ SIGNAL DETECTED</span>
+          <span class="visual-chip chip-bottom">✓ HUMAN-LED REVIEW</span>
+        </div>
+      </div>
+
+      <div class="welcome-metrics" aria-label="Alert overview">
+        <div class="welcome-metric">
+          <span class="metric-icon" aria-hidden="true">◈</span>
+          <div><small>Total alerts</small><strong id="overview-total">—</strong></div>
+        </div>
+        <div class="welcome-metric">
+          <span class="metric-icon metric-icon-amber" aria-hidden="true">◷</span>
+          <div><small>Awaiting investigation</small><strong id="overview-pending">—</strong></div>
+        </div>
+        <div class="welcome-metric">
+          <span class="metric-icon metric-icon-red" aria-hidden="true">!</span>
+          <div><small>Escalated recommendations</small><strong id="overview-escalated">—</strong></div>
+        </div>
+        <div class="welcome-metric">
+          <span class="metric-icon metric-icon-green" aria-hidden="true">✓</span>
+          <div><small>Reports available</small><strong id="overview-reports">—</strong></div>
+        </div>
+      </div>
+
+      <div class="workspace-section-heading">
+        <div>
+          <p class="eyebrow">WORK QUEUE</p>
+          <h2>Alerts &amp; investigation reports</h2>
+          <p class="muted">Search the queue, narrow by recommendation, then open a report to inspect its evidence.</p>
+        </div>
+        <button id="refresh" class="button" type="button"><span aria-hidden="true">↻</span> Refresh reports</button>
+      </div>
+
+      <div class="panel">
+        <div class="filters">
+          <div>
+            <label for="search">Search alert ID</label>
+            <input id="search" type="search" placeholder="e.g. ALT-202609-001" autocomplete="off">
+          </div>
+          <div>
+            <label for="recommendation-filter">Recommendation</label>
+            <select id="recommendation-filter">
+              <option value="">All recommendations</option>
+              <option value="CLEAR">Clear</option>
+              <option value="VERIFY">Verify</option>
+              <option value="ESCALATE">Escalate</option>
+            </select>
+          </div>
+          <div>
+            <label for="confidence-filter">Confidence</label>
+            <select id="confidence-filter">
+              <option value="">All confidence levels</option>
+              <option value="HIGH">High</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="LOW">Low</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-heading">
+          <h2>Alerts &amp; reports</h2>
+          <span id="result-count" class="muted" aria-live="polite"></span>
+        </div>
+        <div id="library-state" class="state" role="status"><strong>Loading reports</strong><p>Please wait a moment.</p></div>
+        <div id="table-wrap" class="table-wrap" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Alert</th>
+                <th scope="col">Triggered rule</th>
+                <th scope="col">Alert date</th>
+                <th scope="col">Recommendation</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Report</th>
+              </tr>
+            </thead>
+            <tbody id="report-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pipeline Control View -->
+    <section id="pipeline-view" aria-labelledby="pipeline-title" hidden>
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">Orchestration</p>
+          <h1 id="pipeline-title">Pipeline Control</h1>
+          <p class="muted">Trigger Medallion stages individually, run end-to-end, or investigate alerts one by one.</p>
+        </div>
+        <button class="button" type="button" onclick="loadAlerts()">↻ <span>Refresh alerts</span></button>
+      </div>
+
+      <div class="panel panel-spaced">
+        <div class="pipeline-bar">
+          <div class="pipeline-steps">
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/bronze', this)">1. Bronze</button>
+            <span class="pipeline-step-arrow" aria-hidden="true">→</span>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/silver', this)">2. Silver</button>
+            <span class="pipeline-step-arrow" aria-hidden="true">→</span>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/gold', this)">3. Gold</button>
+            <span class="pipeline-step-arrow" aria-hidden="true">→</span>
+            <button class="button" type="button" onclick="triggerPipeline('/api/pipeline/agent', this, { only_pending: true })">4. Run Agent (All Pending)</button>
+          </div>
+          <button class="button primary" type="button" onclick="triggerPipeline('/api/pipeline/run-all', this)">▶ Run All (End-to-End)</button>
+        </div>
+        <div id="pipeline-status" class="state" role="status" hidden></div>
+        <pre id="pipeline-output" class="pipeline-output-box" hidden></pre>
+      </div>
+
+      <div class="panel panel-spaced terminal-wrap">
+        <div class="terminal-header">
+          <h2 class="terminal-title">
+            <span class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span>Live Terminal</span>
+          </h2>
+          <button class="terminal-clear-btn" type="button" onclick="clearPipelineTerminal()">Clear</button>
+        </div>
+        <pre id="pipeline-terminal" class="pipeline-terminal">Waiting for pipeline activity...</pre>
+      </div>
+
+      <div class="panel">
+        <div class="filters pipeline-filter-grid">
+          <div>
+            <label for="pipeline-search">Filter by Alert ID</label>
+            <input id="pipeline-search" type="search" placeholder="e.g. ALT-202609-001" autocomplete="off" oninput="pipelinePage = 1; renderPipelineAlerts();">
+          </div>
+          <div class="pipeline-pagination-bar">
+            <span id="pipeline-page-info" class="muted"></span>
+            <button id="pipeline-prev" class="button" type="button" onclick="changePipelinePage(-1)">← Previous</button>
+            <button id="pipeline-next" class="button" type="button" onclick="changePipelinePage(1)">Next →</button>
+          </div>
+        </div>
+        <div class="table-heading">
+          <h2>All Alerts</h2>
+          <span id="pipeline-alert-count" class="muted" aria-live="polite"></span>
+        </div>
+        <div id="pipeline-table-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Alert</th>
+                <th scope="col">Triggered rule</th>
+                <th scope="col">Alert date</th>
+                <th scope="col">Status</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pipeline-alert-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Admin Panel View -->
+    <section id="admin-view" aria-labelledby="admin-title" hidden>
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">Execution observability</p>
+          <h1 id="admin-title">Admin Panel</h1>
+          <p class="muted">Timing and provider-reported token usage for every investigation run.</p>
+        </div>
+      </div>
+
+      <div id="admin-batch-summary" class="admin-summary-grid" hidden>
+        <div class="panel admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="eyebrow" style="margin:0;">Total Batches</span>
+            <span class="admin-kpi-icon" style="background:#eff6ff;color:#2563eb;" aria-hidden="true">▣</span>
+          </div>
+          <div id="summary-total-batches" class="admin-kpi-value">0</div>
+          <div class="admin-kpi-sub">Recorded batch groups</div>
+        </div>
+        <div class="panel admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="eyebrow" style="margin:0;">Total Investigations</span>
+            <span class="admin-kpi-icon" style="background:#f3e8ff;color:#7c3aed;" aria-hidden="true">✓</span>
+          </div>
+          <div id="summary-total-runs" class="admin-kpi-value">0</div>
+          <div class="admin-kpi-sub">Across all batches</div>
+        </div>
+        <div class="panel admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="eyebrow" style="margin:0;">Avg Execution Time</span>
+            <span class="admin-kpi-icon" style="background:#fef3c7;color:#d97706;" aria-hidden="true">⏱</span>
+          </div>
+          <div id="summary-avg-time" class="admin-kpi-value">—</div>
+          <div class="admin-kpi-sub">End-to-end latency</div>
+        </div>
+        <div class="panel admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="eyebrow" style="margin:0;">Avg Tokens / Run</span>
+            <span class="admin-kpi-icon" style="background:#dcfce7;color:#16a34a;" aria-hidden="true">⚡</span>
+          </div>
+          <div id="summary-avg-tokens" class="admin-kpi-value">—</div>
+          <div class="admin-kpi-sub">Prompt + output footprint</div>
+        </div>
+      </div>
+
+      <div id="admin-library" class="panel">
+        <div class="table-heading">
+          <div>
+            <h2>Batch averages</h2>
+            <p class="muted">Average total tokens and investigation time, grouped by batch ID. Token averages may be partial when provider usage is missing; older runs without a batch ID are grouped as legacy runs.</p>
+          </div>
+        </div>
+        <div id="admin-batch-state" class="state" role="status"></div>
+        <div id="admin-batch-table-wrap" class="table-wrap" hidden>
+          <table aria-label="Average investigation metrics by batch">
+            <thead>
+              <tr>
+                <th>Batch ID</th>
+                <th>Investigations</th>
+                <th>Avg total tokens</th>
+                <th>Avg time</th>
+              </tr>
+            </thead>
+            <tbody id="admin-batch-rows"></tbody>
+          </table>
+        </div>
+        <form id="admin-filter" class="admin-toolbar">
+          <div>
+            <label for="admin-search">Search alert ID</label>
+            <input id="admin-search" type="search" maxlength="128" placeholder="All investigation runs" autocomplete="off">
+          </div>
+          <button class="button" type="submit">Search</button>
+          <button id="admin-refresh" class="button" type="button">↻ Refresh metrics</button>
+        </form>
+        <div id="admin-state" class="state" role="status"></div>
+        <div id="admin-table-wrap" class="table-wrap" hidden>
+          <table aria-label="Investigation execution metrics">
+            <thead>
+              <tr>
+                <th>Alert / run</th>
+                <th>Recorded (IST)</th>
+                <th>Status</th>
+                <th>Total time</th>
+                <th>Input</th>
+                <th>Output</th>
+                <th>Reasoning</th>
+                <th>Cached input</th>
+                <th>Tool prompt</th>
+                <th>Total tokens</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="admin-rows"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <button id="admin-prev" class="button" type="button" disabled>← Previous</button>
+          <span id="admin-page" class="muted" aria-live="polite"></span>
+          <button id="admin-next" class="button" type="button" disabled>Next →</button>
+        </div>
+      </div>
+
+      <div id="admin-detail" hidden>
+        <a class="back" href="#admin">← Back to investigations</a>
+        <div id="admin-detail-state" class="panel state" role="status"></div>
+        <div id="admin-detail-content" class="admin-stack" hidden>
+          <section class="panel section">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
+              <div>
+                <p class="section-kicker">Investigation execution trace</p>
+                <h2 id="admin-run-title" style="margin:0;font-size:20px;"></h2>
+              </div>
+              <div id="admin-run-status-badge" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+            </div>
+            <p id="admin-run-meta" class="muted run-id" style="margin:6px 0 0;"></p>
+            <p id="admin-run-error" style="color:var(--danger);margin:4px 0 0;font-weight:600;"></p>
+
+            <div id="admin-compact-ribbon" class="compact-ribbon"></div>
+
+            <details id="admin-tokens-details">
+              <summary>Resource &amp; Token Breakdown (Provider Reported)</summary>
+              <div class="details-content">
+                <div id="admin-summary" class="metric-grid"></div>
+                <p id="admin-usage-note" class="side-note" style="margin:6px 0 0;"></p>
+                <div class="notice">Tool execution does not directly consume tokens. Usage is accounted to the model turn requesting the tools. Cached tokens are a subset of input tokens.</div>
+              </div>
+            </details>
+          </section>
+
+          <section class="panel section">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+              <div>
+                <p class="section-kicker">Step-by-step investigation storyline</p>
+                <h2 style="margin:0;">Execution Turns &amp; Tool Invocations</h2>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button id="admin-expand-all" class="button button-sm" type="button">Expand all</button>
+                <button id="admin-collapse-all" class="button button-sm" type="button">Collapse all</button>
+              </div>
+            </div>
+            <div id="admin-turns-container"></div>
+          </section>
+        </div>
+      </div>
+      <p class="side-note" style="margin-top:14px;">Missing historical metrics are shown as Not recorded. * indicates a partial token subtotal. This panel uses the dashboard's existing access controls.</p>
+    </section>
+
+    <!-- Backward compatibility anchor for analyst-view -->
+    <div id="analyst-view" hidden></div>
+
+    <!-- Single Investigation Report View -->
+    <section id="report-view" aria-labelledby="report-title" hidden>
+      <a class="back" href="#">← Back to reports</a>
+      <div id="report-state" class="panel state" role="status"><strong>Loading report</strong><p>Please wait a moment.</p></div>
+      <article id="report-content" hidden>
+        <div class="report-heading">
+          <div>
+            <p class="eyebrow">Investigation report</p>
+            <h1 id="report-title"></h1>
+            <div class="metadata">
+              <span id="report-customer"></span>
+              <span id="report-alert-date"></span>
+              <span id="report-generated"></span>
+            </div>
+          </div>
+          <button id="print" class="button print-button" type="button">Print / Save as PDF</button>
+        </div>
+
+        <div class="report-layout">
+          <div class="report-main">
+            <section class="panel section">
+              <p class="section-kicker">Alert context</p>
+              <h2>What this alert is for</h2>
+              <div class="rule-box">
+                <h3 id="rule-name"></h3>
+                <p id="rule-description" class="muted"></p>
+                <div class="rule-values">
+                  <div>
+                    <span id="observed-label" class="rule-value-label"></span>
+                    <span id="observed-value" class="rule-value"></span>
+                  </div>
+                  <div>
+                    <span id="threshold-label" class="rule-value-label"></span>
+                    <span id="threshold-value" class="rule-value"></span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel section decision">
+              <p class="section-kicker">Agent assessment</p>
+              <div class="decision-badges">
+                <span id="report-recommendation" class="badge"></span>
+                <span id="report-confidence" class="badge"></span>
+              </div>
+              <h2>Investigation summary</h2>
+              <div id="report-summary"></div>
+              <div class="notice">This is an AI recommendation, not a final decision. Decisions are recorded through human review.</div>
+            </section>
+
+            <section class="panel section">
+              <p class="section-kicker">Understanding confidence</p>
+              <h2>Agent confidence</h2>
+              <p id="confidence-reason"></p>
+              <p class="side-note">This is the agent's assessment of its recommendation, not a probability of fraud. Limitations and failed checks may reduce it.</p>
+            </section>
+
+            <section class="panel section">
+              <p class="section-kicker">Findings</p>
+              <h2>Red flags</h2>
+              <div id="red-flags"></div>
+            </section>
+
+            <section class="panel section">
+              <p class="section-kicker">Supporting records</p>
+              <h2>Evidence cited</h2>
+              <p class="side-note">Citations identify source records; they do not independently confirm that each stated fact is accurate.</p>
+              <div id="evidence" class="evidence-table-wrap"></div>
+            </section>
+
+            <section id="questions-section" class="panel section" hidden>
+              <p class="section-kicker">Next steps</p>
+              <h2>Suggested customer questions</h2>
+              <div id="questions"></div>
+            </section>
+
+            <section class="panel section" id="human-review">
+              <p class="section-kicker">Human review</p>
+              <h2>Review the recommendation</h2>
+              <p id="review-status" class="side-note"></p>
+              <button id="review-open" class="button primary" type="button" aria-expanded="false" aria-controls="review-form">Human review</button>
+              <form id="review-form" class="review-form" hidden>
+                <div>
+                  <label for="reviewer">Reviewer name</label>
+                  <input id="reviewer" maxlength="128" required autocomplete="name">
+                </div>
+                <div>
+                  <label for="review-action">Decision</label>
+                  <select id="review-action">
+                    <option value="APPROVE">Continue with agent recommendation</option>
+                    <option value="OVERRIDE">Override recommendation</option>
+                  </select>
+                </div>
+                <div id="review-verdict-wrap" hidden>
+                  <label for="review-verdict">Override verdict</label>
+                  <select id="review-verdict">
+                    <option value="">Select a different verdict</option>
+                    <option value="CLEAR">Clear</option>
+                    <option value="VERIFY">Verify</option>
+                    <option value="ESCALATE">Escalate</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="review-notes">Review notes <span id="review-notes-hint">(optional)</span></label>
+                  <textarea id="review-notes" maxlength="4000"></textarea>
+                </div>
+                <p id="review-message" class="review-message" role="status" aria-live="polite"></p>
+                <div class="review-actions">
+                  <button id="review-submit" class="button primary" type="submit">Submit review</button>
+                  <button id="review-cancel" class="button" type="button">Cancel</button>
+                </div>
+              </form>
+            </section>
+          </div>
+
+          <aside class="report-aside">
+            <section class="panel section">
+              <p class="section-kicker">Handling this report</p>
+              <h2>Confidential information</h2>
+              <p class="side-note">This report may contain sensitive customer information. Share and save it only in approved locations.</p>
+            </section>
+          </aside>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">Card Risk Tracker &middot; Investigation reports</footer>
+
+  <!-- Floating Chatbot Launcher Button -->
+  <button id="floating-chat-toggle" class="floating-chat-toggle" type="button" aria-label="Open AI Analyst Chatbot" aria-expanded="false" title="Ask AI Analyst">
+    <span class="floating-chat-status-dot" aria-hidden="true"></span>
+    <span class="floating-chat-icon" aria-hidden="true">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+      </svg>
+    </span>
+    <span class="floating-chat-label">Ask AI Analyst</span>
+  </button>
+
+  <!-- Floating Chatbot Window -->
+  <div id="floating-chat-widget" class="floating-chat-widget" role="dialog" aria-labelledby="floating-chat-title" aria-modal="false">
+    <div class="floating-chat-header">
+      <div class="floating-chat-title-group">
+        <div class="floating-chat-avatar" aria-hidden="true"><span>⚡</span></div>
+        <div>
+          <div id="floating-chat-title" class="floating-chat-title">AI Analyst Assistant</div>
+          <div class="floating-chat-subtitle">
+            <span class="floating-chat-status-dot" style="width:6px;height:6px;"></span>
+            <span>BigQuery Medallion &middot; Read-Only</span>
+          </div>
+        </div>
+      </div>
+      <div class="floating-chat-controls">
+        <button id="chat-clear-btn" class="chat-ctrl-btn" type="button" title="Clear conversation history" aria-label="Clear conversation history">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+        </button>
+        <button id="chat-expand-btn" class="chat-ctrl-btn" type="button" title="Expand or shrink window" aria-label="Expand or shrink window">
+          <svg id="chat-expand-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+        <button id="chat-close-btn" class="chat-ctrl-btn" type="button" title="Minimize chat" aria-label="Minimize chat">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="chat-context-banner" class="chat-context-banner" hidden>
+      <span>Active Report: <strong id="chat-active-alert-id">ALT-...</strong></span>
+      <button id="chat-ask-context-btn" class="chat-context-btn" type="button">Analyze this alert</button>
+    </div>
+
+    <div class="floating-chat-chips" id="prompt-suggestions">
+      <button type="button" class="chat-chip" data-q="Give me all details of customer CUST_0001">Customer CUST_0001 details</button>
+      <button type="button" class="chat-chip" data-q="Show the top 10 customers by revenue this month">Top 10 customers by revenue</button>
+      <button type="button" class="chat-chip" data-q="Which customers made purchases in the last 30 days?">Purchases in last 30 days</button>
+      <button type="button" class="chat-chip" data-q="Show all policies associated with customer CUST_0001">Policies for CUST_0001</button>
+      <button type="button" class="chat-chip" data-q="What is the churn rate for last quarter?">Churn &amp; dispute rate</button>
+      <button type="button" class="chat-chip" data-q="Show revenue for ABC">Show revenue for ABC</button>
+      <button type="button" class="chat-chip" data-q="What questions can I ask?">Platform Capabilities</button>
+    </div>
+
+    <div class="floating-chat-stream" id="chat-stream">
+      <div class="chat-msg chat-msg-assistant">
+        <div class="chat-summary-box">
+          <div class="chat-summary-title">
+            <span>💡 Welcome to Card Risk Analyst Assistant</span>
+          </div>
+          <p class="chat-summary-text">
+            I can analyze credit card risk, customer profiles, spending habits, repayment velocity, and benchmark fraud alerts (R1-R4) using BigQuery. Ask me any question in plain English or click a suggested prompt above!
+          </p>
+        </div>
+        <div class="chat-highlights">
+          <span class="chat-highlight-badge">🔒 100% Read-Only Protected</span>
+          <span class="chat-highlight-badge">⚡ Real-time BigQuery Execution</span>
+          <span class="chat-highlight-badge">📊 Tabular + Executive Summary</span>
+        </div>
+      </div>
+    </div>
+
+    <form id="chat-form" class="floating-chat-form">
+      <input id="chat-input" class="floating-chat-input" type="text" placeholder="Ask a business question... (e.g. 'Show top 10 customers')" autocomplete="off" required>
+      <button id="chat-submit" class="floating-chat-submit" type="submit" title="Send message" aria-label="Send message">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </button>
+    </form>
+  </div>
+
+  <script>
+    const rules = {
+      R1: { name: "Spend Spike", description: "Daily approved card spending reached the alert threshold relative to the customer's spending baseline.", observed: "Daily spending", threshold: "Spending threshold", unit: "" },
+      R2: { name: "Two Cities Velocity", description: "Approved in-store transactions occurred in different cities within a short time period.", observed: "Time between transactions", threshold: "Maximum time gap", unit: " minutes" },
+      R3: { name: "Repeat Disputes", description: "The number of disputes in the configured time window reached the alert threshold.", observed: "Disputes observed", threshold: "Minimum disputes", unit: "" },
+      R4: { name: "Overpaying the Card", description: "Cumulative repayments reached the threshold based on the previous month's spending and the configured excess amount.", observed: "Cumulative repayments", threshold: "Repayment threshold", unit: "" }
+    };
+    const $ = id => document.getElementById(id);
+    let alerts = [];
+    let libraryLoaded = false;
+    let detailRequest = 0;
+    let currentReport = null;
+    let adminRequest = 0;
+    let batchAveragesRequest = 0;
+    let adminOffset = 0;
+    let adminNextOffset = null;
+    let adminFilter = "";
+    const adminPageSize = 25;
+    const tokenMetrics = [
+      ["input_tokens", "Input tokens", "prompt_token_count"],
+      ["output_tokens", "Output tokens", "candidates_token_count"],
+      ["reasoning_tokens", "Reasoning tokens", "thoughts_token_count"],
+      ["cached_input_tokens", "Cached input tokens", "cached_content_token_count"],
+      ["tool_prompt_tokens", "Tool prompt tokens", "tool_use_prompt_token_count"],
+      ["cache_creation_input_tokens", "Cache write tokens", null],
+      ["total_tokens", "Total tokens", "total_token_count"]
+    ];
+
+    function metricValue(value) {
+      return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-IN") : "Not recorded";
+    }
+
+    function averageValue(value) {
+      return typeof value === "number" && Number.isFinite(value)
+        ? Math.round(value).toLocaleString("en-IN")
+        : "Not recorded";
+    }
+
+    function duration(value) {
+      return typeof value === "number" && Number.isFinite(value) ? `${(value / 1000).toLocaleString("en-IN", { maximumFractionDigits: 3 })} s` : "Not recorded";
+    }
+
+    function tokenValue(metrics, key) {
+      const value = metrics && metrics.token_totals ? metrics.token_totals[key] : null;
+      const count = metrics && metrics.token_reporting ? metrics.token_reporting[key] : null;
+      const partial = typeof value === "number" && (typeof count !== "number" || count < metrics.model_call_count);
+      return metricValue(value) + (partial ? " *" : "");
+    }
+
+    function metricCard(container, label, value, note = "") {
+      const card = element("div", null, "metric");
+      card.append(element("span", label), element("strong", value));
+      if (note) card.append(element("small", note));
+      container.append(card);
+    }
+
+    async function loadBatchAverages() {
+      const requestId = ++batchAveragesRequest;
+      $("admin-batch-table-wrap").hidden = true;
+      setState($("admin-batch-state"), "Loading batch averages", "Please wait a moment.");
+      try {
+        const data = await fetchJson("/api/admin/batch-averages");
+        if (requestId !== batchAveragesRequest) return;
+        if (!Array.isArray(data.batches)) throw new Error("Invalid batch averages");
+        if (!data.batches.length) {
+          $("admin-batch-summary").hidden = true;
+          setState($("admin-batch-state"), "No batch metrics found", "Batch averages will appear after investigation runs are recorded.");
+          return;
+        }
+        let totalRuns = 0;
+        let weightedTokens = 0;
+        let tokenSamples = 0;
+        let weightedDuration = 0;
+        let durationSamples = 0;
+        for (const b of data.batches) {
+          totalRuns += Number(b.investigation_count || 0);
+          if (b.avg_total_tokens != null && b.token_sample_count) {
+            weightedTokens += Number(b.avg_total_tokens) * Number(b.token_sample_count);
+            tokenSamples += Number(b.token_sample_count);
+          }
+          if (b.avg_duration_ms != null && b.duration_sample_count) {
+            weightedDuration += Number(b.avg_duration_ms) * Number(b.duration_sample_count);
+            durationSamples += Number(b.duration_sample_count);
+          }
+        }
+        $("summary-total-batches").textContent = metricValue(data.batches.length);
+        $("summary-total-runs").textContent = metricValue(totalRuns);
+        $("summary-avg-time").textContent = durationSamples ? duration(weightedDuration / durationSamples) : "—";
+        $("summary-avg-tokens").textContent = tokenSamples ? averageValue(weightedTokens / tokenSamples) : "—";
+        $("admin-batch-summary").hidden = false;
+
+        const rows = $("admin-batch-rows");
+        rows.replaceChildren();
+        for (const batch of data.batches) {
+          const row = element("tr");
+          row.append(
+            element("td", batch.batch_id === "AGENT_RUN" ? "Legacy runs (batch not recorded)" : valueOrUnavailable(batch.batch_id)),
+            element("td", metricValue(batch.investigation_count)),
+          );
+          const tokenCell = element("td");
+          const tokenDetail = element("div", null, "batch-metric");
+          tokenDetail.append(
+            element("span", averageValue(batch.avg_total_tokens)),
+            element("small", `${metricValue(batch.token_sample_count)} runs with token data`),
+          );
+          tokenCell.append(tokenDetail);
+          const durationCell = element("td");
+          const durationDetail = element("div", null, "batch-metric");
+          durationDetail.append(
+            element("span", duration(batch.avg_duration_ms)),
+            element("small", `${metricValue(batch.duration_sample_count)} runs with timing data`),
+          );
+          durationCell.append(durationDetail);
+          row.append(tokenCell, durationCell);
+          rows.append(row);
+        }
+        $("admin-batch-state").hidden = true;
+        $("admin-batch-table-wrap").hidden = false;
+      } catch (error) {
+        if (requestId !== batchAveragesRequest) return;
+        setState(
+          $("admin-batch-state"),
+          "Unable to load batch averages",
+          "Check your connection and warehouse access, then try again.",
+          true,
+          loadBatchAverages,
+        );
+      }
+    }
+
+    function jsonDetails(container, title, data) {
+      const details = element("details");
+      details.append(element("summary", title), element("pre", JSON.stringify(data, null, 2)));
+      container.append(details);
+    }
+
+    async function loadAdmin(offset = 0) {
+      const requestId = ++adminRequest;
+      loadBatchAverages();
+      adminOffset = offset;
+      adminNextOffset = null;
+      $("admin-library").hidden = false;
+      $("admin-detail").hidden = true;
+      $("admin-table-wrap").hidden = true;
+      $("admin-prev").disabled = true;
+      $("admin-next").disabled = true;
+      $("admin-page").textContent = "";
+      setState($("admin-state"), "Loading investigation metrics", "Please wait a moment.");
+      try {
+        const data = await fetchJson(`/api/admin/investigations?limit=${adminPageSize}&offset=${offset}&alert_id=${encodeURIComponent(adminFilter)}`);
+        if (requestId !== adminRequest) return;
+        if (!Array.isArray(data.investigations)) throw new Error("Invalid metrics list");
+        const rows = $("admin-rows");
+        rows.replaceChildren();
+        adminNextOffset = data.next_offset;
+        $("admin-prev").disabled = offset === 0;
+        $("admin-next").disabled = adminNextOffset === null;
+        $("admin-page").textContent = `Page ${Math.floor(offset / adminPageSize) + 1}`;
+        if (!data.investigations.length) {
+          setState($("admin-state"), "No investigation runs found", "Try another alert ID or run an investigation.");
+          return;
+        }
+        for (const run of data.investigations) {
+          const metrics = run.execution_metrics;
+          const row = element("tr");
+          const values = [
+            `${valueOrUnavailable(run.alert_id)} / ${valueOrUnavailable(run.run_number)}`,
+            valueOrUnavailable(run.run_time_ist),
+            run.run_status === "not_recorded" ? "Not recorded" : valueOrUnavailable(run.run_status),
+            duration(run.duration_ms),
+            ...["input_tokens", "output_tokens", "reasoning_tokens", "cached_input_tokens", "tool_prompt_tokens", "total_tokens"].map(key => tokenValue(metrics, key))
+          ];
+          const labels = ["Alert / run", "Recorded (IST)", "Status", "Total time", "Input", "Output", "Reasoning", "Cached input", "Tool prompt", "Total tokens"];
+          values.forEach((value, index) => {
+            const cell = element("td", value);
+            if (index === 0) cell.className = "mono";
+            cell.dataset.label = labels[index];
+            row.append(cell);
+          });
+          const cell = element("td");
+          cell.dataset.label = "Details";
+          const link = element("a", "View metrics", "button button-sm");
+          link.href = `#admin/${encodeURIComponent(run.run_key)}`;
+          cell.append(link);
+          row.append(cell);
+          rows.append(row);
+        }
+        $("admin-state").hidden = true;
+        $("admin-table-wrap").hidden = false;
+      } catch (error) {
+        if (requestId !== adminRequest) return;
+        setState($("admin-state"), "Unable to load metrics", "Check your connection and warehouse access, then try again.", true, () => loadAdmin(offset));
+      }
+    }
+
+    function renderAdminRun(run) {
+      const metrics = run.execution_metrics;
+      $("admin-run-title").textContent = `${valueOrUnavailable(run.alert_id)} · Run ${valueOrUnavailable(run.run_number)}`;
+      $("admin-run-meta").textContent = `${valueOrUnavailable(run.run_time_ist)} | Run Key: ${run.run_key}`;
+
+      const statusBadge = $("admin-run-status-badge");
+      statusBadge.replaceChildren();
+      const statusText = run.run_status === "not_recorded" ? "Not recorded" : valueOrUnavailable(run.run_status);
+      statusBadge.append(badge(statusText));
+      if (run.recommendation) {
+        statusBadge.append(badge(run.recommendation));
+      }
+
+      $("admin-run-error").textContent = metrics && metrics.error ? `Error: ${metrics.error}` : "";
+
+      const ribbon = $("admin-compact-ribbon");
+      ribbon.replaceChildren();
+
+      const addPill = (label, value) => {
+        const pill = element("div", null, "compact-pill");
+        pill.append(element("small", label), element("strong", value));
+        ribbon.append(pill);
+      };
+
+      addPill("Total Time", duration(run.duration_ms));
+      addPill("Agent Time", duration(metrics && metrics.agent_duration_ms));
+      addPill("Total Tokens", tokenValue(metrics, "total_tokens"));
+      addPill("Model Requests", metricValue(metrics && metrics.model_call_count));
+      addPill("Executed Tools", metricValue(metrics && metrics.tool_call_count));
+      addPill("Attempts / Retries", `${metricValue(metrics && metrics.attempt_count)} / ${metricValue(metrics && metrics.retry_count)}`);
+
+      const summary = $("admin-summary");
+      summary.replaceChildren();
+      for (const [key, label] of tokenMetrics) {
+        const count = metrics && metrics.token_reporting ? metrics.token_reporting[key] : null;
+        metricCard(summary, label, tokenValue(metrics, key), metrics ? `${metricValue(count)} / ${metricValue(metrics.model_call_count)} turns reported` : "");
+      }
+      $("admin-usage-note").textContent = !metrics ? "Metrics were not recorded for this historical run." :
+        metrics.usage_complete ? "Provider usage totals recorded for all model turns. Window: " + valueOrUnavailable(metrics.started_at) + " to " + valueOrUnavailable(metrics.ended_at) :
+        "Usage is a partial observed subtotal. Window: " + valueOrUnavailable(metrics.started_at) + " to " + valueOrUnavailable(metrics.ended_at);
+
+      const turnsContainer = $("admin-turns-container");
+      turnsContainer.replaceChildren();
+
+      const models = metrics && Array.isArray(metrics.model_calls) ? metrics.model_calls : [];
+      const tools = Array.isArray(run.tool_calls) ? run.tool_calls : [];
+
+      if (!models.length && !tools.length) {
+        turnsContainer.append(element("p", "No execution turns or tool calls recorded for this run.", "muted"));
+      } else {
+        const toolsByModel = new Map();
+        const unassociatedTools = [];
+
+        tools.forEach(tool => {
+          if (tool.model_call_id) {
+            if (!toolsByModel.has(tool.model_call_id)) toolsByModel.set(tool.model_call_id, []);
+            toolsByModel.get(tool.model_call_id).push(tool);
+          } else {
+            unassociatedTools.push(tool);
+          }
+        });
+
+        if (unassociatedTools.length) {
+          const miscDetails = element("details", null, "turn-card");
+          const miscSummary = element("summary");
+          miscSummary.append(
+            element("strong", "Prefetch & Standalone Operations"),
+            element("span", `${unassociatedTools.length} calls (0 direct model tokens)`, "turn-badge")
+          );
+          miscDetails.append(miscSummary);
+
+          const miscContent = element("div", null, "details-content");
+          unassociatedTools.forEach(tool => {
+            const toolDetails = element("details", null, "tool-subcard");
+            const toolSummary = element("summary");
+            toolSummary.append(
+              element("strong", `🛠️ ${valueOrUnavailable(tool.tool)}`),
+              element("span", ` · ${tool.status || "success"} (${duration(tool.duration_ms)})`, "muted")
+            );
+            toolDetails.append(toolSummary);
+            const toolBody = element("div", null, "details-content");
+            jsonDetails(toolBody, "Inspect Parameters & Output", { input: tool.input, output: tool.output });
+            toolDetails.append(toolBody);
+            miscContent.append(toolDetails);
+          });
+          miscDetails.append(miscContent);
+          turnsContainer.append(miscDetails);
+        }
+
+        models.forEach((call, index) => {
+          const turnDetails = element("details", null, "turn-card");
+          turnDetails.open = false;
+
+          const turnSummary = element("summary");
+          const titleBox = element("div");
+          titleBox.append(
+            element("strong", `Turn ${index + 1}: ${valueOrUnavailable(call.model)}`),
+            element("span", ` · ${duration(call.duration_ms)} · ${call.status || "success"}`, "muted")
+          );
+          const badgeBox = element("div");
+          const turnTokens = call.usage && call.usage.total_token_count ? `${metricValue(call.usage.total_token_count)} tokens` : "Token count pending";
+          badgeBox.append(element("span", turnTokens, "turn-badge"));
+          turnSummary.append(titleBox, badgeBox);
+          turnDetails.append(turnSummary);
+
+          const content = element("div", null, "details-content");
+          content.append(element("p", `Request ID: ${call.model_call_id} | Attempt: ${call.attempt} | Timestamp: ${valueOrUnavailable(call.started_at)}`, "side-note run-id"));
+          if (call.error) {
+            const errNote = element("p", `Turn Error: ${call.error}`, "side-note");
+            errNote.style.color = "var(--danger)";
+            content.append(errNote);
+          }
+
+          const grid = element("div", null, "compact-ribbon");
+          for (const [key, label, providerKey] of tokenMetrics) {
+            const value = providerKey ? call.usage && call.usage[providerKey] : call[key];
+            if (value !== undefined && value !== null) {
+              const pill = element("div", null, "compact-pill");
+              pill.append(element("small", label), element("strong", metricValue(value)));
+              grid.append(pill);
+            }
+          }
+          if (grid.children.length) content.append(grid);
+
+          const turnTools = toolsByModel.get(call.model_call_id) || [];
+          if (turnTools.length) {
+            const toolSection = element("div", null, "admin-stack");
+            toolSection.style.marginTop = "12px";
+            toolSection.append(element("h4", `Tools Executed in this Turn (${turnTools.length})`, "section-kicker"));
+
+            turnTools.forEach(tool => {
+              const toolDetails = element("details", null, "tool-subcard");
+              const toolSummary = element("summary");
+              toolSummary.append(
+                element("strong", `🛠️ ${valueOrUnavailable(tool.tool)}`),
+                element("span", ` · ${tool.status || "success"} (${duration(tool.duration_ms)})`, "muted")
+              );
+              toolDetails.append(toolSummary);
+
+              const toolBody = element("div", null, "details-content");
+              toolBody.append(element("p", `Call ID: ${valueOrUnavailable(tool.tool_call_id)} | Start: ${tool.started_at || "N/A"} | End: ${tool.ended_at || "N/A"}`, "side-note run-id"));
+              if (tool.error) toolBody.append(element("p", `Error: ${tool.error}`, "side-note"));
+              jsonDetails(toolBody, "Inspect Input Arguments & Tool Output", { input: tool.input, output: tool.output });
+              toolDetails.append(toolBody);
+              toolSection.append(toolDetails);
+            });
+            content.append(toolSection);
+          } else {
+            content.append(element("p", "No tool calls generated during this turn (direct text or final verdict output).", "side-note"));
+          }
+
+          jsonDetails(content, "Raw Turn Request & Modality Breakdown", call.usage);
+          turnDetails.append(content);
+          turnsContainer.append(turnDetails);
+        });
+      }
+
+      $("admin-expand-all").onclick = () => {
+        turnsContainer.querySelectorAll("details").forEach(d => d.open = true);
+      };
+      $("admin-collapse-all").onclick = () => {
+        turnsContainer.querySelectorAll("details").forEach(d => d.open = false);
+      };
+    }
+
+    async function showAdminRun(runKey) {
+      const requestId = ++adminRequest;
+      $("admin-library").hidden = true;
+      $("admin-detail").hidden = false;
+      $("admin-detail-content").hidden = true;
+      setState($("admin-detail-state"), "Loading investigation metrics", "Please wait a moment.");
+      try {
+        const run = await fetchJson(`/api/admin/investigations/${encodeURIComponent(runKey)}`);
+        if (requestId !== adminRequest) return;
+        renderAdminRun(run);
+        $("admin-detail-state").hidden = true;
+        $("admin-detail-content").hidden = false;
+      } catch (error) {
+        if (requestId !== adminRequest) return;
+        setState($("admin-detail-state"), "Unable to load this investigation", "Metrics may be unavailable or unreadable. Please try again.", true, () => showAdminRun(runKey));
+      }
+    }
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      if (className) node.className = className;
+      return node;
+    }
+
+    const CHAT_HISTORY_KEY = "card-risk-analyst-history";
+    let chatHistory = [];
+
+    function loadChatHistory() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(CHAT_HISTORY_KEY) || "[]");
+        if (!Array.isArray(saved)) return [];
+        return saved
+          .filter(message =>
+            message &&
+            (message.role === "user" || message.role === "assistant") &&
+            typeof message.content === "string" &&
+            message.content.trim()
+          )
+          .map(message => ({ role: message.role, content: message.content.slice(0, 4000) }))
+          .slice(-10);
+      } catch (error) {
+        console.warn("Could not restore analyst conversation history.", error);
+        return [];
+      }
+    }
+
+    function saveChatHistory() {
+      try {
+        localStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(chatHistory.slice(-10)));
+      } catch (error) {
+        console.warn("Could not persist analyst conversation history.", error);
+      }
+    }
+
+    function rememberChatTurn(question, answer) {
+      chatHistory.push(
+        { role: "user", content: question },
+        { role: "assistant", content: answer || "I couldn't complete that request." }
+      );
+      chatHistory = chatHistory.slice(-10);
+      saveChatHistory();
+    }
+
+    function renderWelcomeMessage() {
+      const stream = $("chat-stream");
+      if (!stream) return;
+      stream.replaceChildren();
+      const bubble = element("div", null, "chat-msg chat-msg-assistant");
+      const summary = element("div", null, "chat-summary-box");
+      const title = element("div", null, "chat-summary-title");
+      title.append(element("span", "💡 Welcome to Card Risk Analyst Assistant"));
+      summary.append(
+        title,
+        element("p", "I can analyze credit card risk, customer profiles, spending habits, repayment velocity, and benchmark fraud alerts (R1-R4) using BigQuery. Ask me any question in plain English or click a suggested prompt above!", "chat-summary-text")
+      );
+      const highlights = element("div", null, "chat-highlights");
+      highlights.append(
+        element("span", "🔒 100% Read-Only Protected", "chat-highlight-badge"),
+        element("span", "⚡ Real-time BigQuery Execution", "chat-highlight-badge"),
+        element("span", "📊 Tabular + Executive Summary", "chat-highlight-badge")
+      );
+      bubble.append(summary, highlights);
+      stream.append(bubble);
+    }
+
+    function toggleFloatingChat(forceOpen) {
+      const widget = $("floating-chat-widget");
+      const toggle = $("floating-chat-toggle");
+      if (!widget || !toggle) return;
+      const isOpen = typeof forceOpen === "boolean" ? forceOpen : !widget.classList.contains("is-open");
+
+      widget.classList.toggle("is-open", isOpen);
+      toggle.classList.toggle("is-active", isOpen);
+      toggle.setAttribute("aria-expanded", String(isOpen));
+
+      if (isOpen) {
+        if (currentReport) {
+          $("chat-context-banner").hidden = false;
+          $("chat-active-alert-id").textContent = `${currentReport.alert_id} (Cust: ${currentReport.customer_id || "N/A"})`;
+        }
+        setTimeout(() => {
+          $("chat-input").focus();
+          const stream = $("chat-stream");
+          if (stream) stream.scrollTop = stream.scrollHeight;
+        }, 80);
+      }
+    }
+
+    function toggleExpandChat() {
+      const widget = $("floating-chat-widget");
+      if (!widget) return;
+      const isExpanded = widget.classList.toggle("is-expanded");
+      const icon = $("chat-expand-icon");
+      if (icon) {
+        if (isExpanded) {
+          icon.innerHTML = `<polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line>`;
+          $("chat-expand-btn").title = "Shrink window";
+        } else {
+          icon.innerHTML = `<polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line>`;
+          $("chat-expand-btn").title = "Expand window";
+        }
+      }
+    }
+
+    function clearChat() {
+      chatHistory = [];
+      try {
+        localStorage.removeItem(CHAT_HISTORY_KEY);
+      } catch (e) {
+        console.warn("Could not clear analyst conversation history.", e);
+      }
+      renderWelcomeMessage();
+    }
+
+    function restoreChatHistory() {
+      chatHistory = loadChatHistory();
+      if (!chatHistory.length) {
+        renderWelcomeMessage();
+        return;
+      }
+
+      const stream = $("chat-stream");
+      if (!stream) return;
+      stream.replaceChildren();
+      for (const message of chatHistory) {
+        if (message.role === "user") {
+          stream.append(element("div", message.content, "chat-msg chat-msg-user"));
+        } else {
+          const bubble = element("div", null, "chat-msg chat-msg-assistant");
+          const summary = element("div", null, "chat-summary-box");
+          summary.append(
+            element("div", "Previous assistant response", "chat-summary-title"),
+            element("p", message.content, "chat-summary-text")
+          );
+          bubble.append(summary);
+          stream.append(bubble);
+        }
+      }
+    }
+
+    function valueOrUnavailable(value) {
+      return value === null || value === undefined || value === "" ? "Not available" : String(value);
+    }
+
+    function ruleFor(id) {
+      return Object.prototype.hasOwnProperty.call(rules, id) ? rules[id] : { name: "Unknown rule", description: "A description is not available for this rule.", observed: "Observed value", threshold: "Threshold", unit: "" };
+    }
+
+    function formattedValue(value, unit) {
+      if (value === null || value === undefined || value === "") return "Not available";
+      const number = Number(value);
+      return Number.isFinite(number) ? number.toLocaleString("en-IN", { maximumFractionDigits: 20 }) + unit : String(value);
+    }
+
+    function badge(value, prefix = "") {
+      const text = valueOrUnavailable(value);
+      const key = String(value || "").toLowerCase();
+      const allowed = ["clear", "verify", "escalate", "high", "medium", "low"];
+      return element("span", prefix + text, `badge badge-${allowed.includes(key) ? key : "unknown"}`);
+    }
+
+    function setState(container, heading, detail, error = false, retry = null) {
+      container.replaceChildren(element("strong", heading), element("p", detail));
+      container.classList.toggle("error", error);
+      if (retry) {
+        const button = element("button", "Try again", "button");
+        button.type = "button";
+        button.addEventListener("click", retry);
+        container.append(button);
+      }
+      container.hidden = false;
+    }
+
+    async function fetchJson(url) {
+      const response = await fetch(url, { headers: { "Accept": "application/json" } });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return response.json();
+    }
+
+    async function loadAlerts() {
+      $("table-wrap").hidden = true;
+      $("result-count").textContent = "";
+      setState($("library-state"), "Loading reports", "Please wait a moment.");
+      $("refresh").disabled = true;
+      try {
+        const data = await fetchJson("/api/alerts");
+        if (!Array.isArray(data)) throw new Error("Unexpected response");
+        alerts = data;
+        libraryLoaded = true;
+        updateOverviewMetrics();
+        renderLibrary();
+        renderPipelineAlerts();
+      } catch (error) {
+        libraryLoaded = false;
+        setState($("library-state"), "Unable to load reports", "Please check your connection and try again.", true, loadAlerts);
+      } finally {
+        $("refresh").disabled = false;
+      }
+    }
+
+    function updateOverviewMetrics() {
+      const total = alerts.length;
+      const investigated = alerts.filter(alert => Boolean(alert.run_time_ist));
+      const pending = total - investigated.length;
+      const escalated = investigated.filter(alert => alert.recommendation === "ESCALATE").length;
+      $("overview-total").textContent = metricValue(total);
+      $("overview-pending").textContent = metricValue(pending);
+      $("overview-escalated").textContent = metricValue(escalated);
+      $("overview-reports").textContent = metricValue(investigated.length);
+    }
+
+    function renderLibrary() {
+      if (!libraryLoaded) return;
+      const search = $("search").value.trim().toLowerCase();
+      const recommendation = $("recommendation-filter").value;
+      const confidence = $("confidence-filter").value;
+      const filtered = alerts.filter(alert =>
+        String(alert.alert_id || "").toLowerCase().includes(search) &&
+        (!recommendation || alert.recommendation === recommendation) &&
+        (!confidence || alert.confidence === confidence)
+      );
+      $("result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "alert" : "alerts"}`;
+      const rows = $("report-rows");
+      rows.replaceChildren();
+      if (!filtered.length) {
+        $("table-wrap").hidden = true;
+        setState($("library-state"), alerts.length ? "No matching alerts" : "No alerts available", alerts.length ? "Try changing your search or filters." : "Reports will appear here when alerts are available.");
+        return;
+      }
+      $("library-state").hidden = true;
+      $("table-wrap").hidden = false;
+      for (const alert of filtered) {
+        const row = element("tr");
+        const idCell = element("td", valueOrUnavailable(alert.alert_id), "mono");
+        const ruleCell = element("td", valueOrUnavailable(alert.rule_id), "mono");
+        ruleCell.append(element("span", ruleFor(alert.rule_id).name, "rule-subtitle"));
+        const recommendationCell = element("td");
+        const confidenceCell = element("td");
+        const actionCell = element("td");
+        const hasReport = Boolean(alert.run_time_ist);
+        recommendationCell.append(hasReport ? badge(alert.recommendation) : element("span", "Not investigated", "muted"));
+        confidenceCell.append(hasReport ? badge(alert.confidence) : element("span", "—", "muted"));
+        if (hasReport && alert.alert_id) {
+          const group = element("div", null, "action-group");
+          const link = element("a", "View report →", "link-button");
+          link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
+          link.setAttribute("aria-label", `View report for ${alert.alert_id}`);
+
+          const review = element("a", "Human review", "button button-sm");
+          review.href = `#review/${encodeURIComponent(alert.alert_id)}`;
+          review.setAttribute("aria-label", `Human review for ${alert.alert_id}`);
+
+          const reinvestigateBtn = element("button", "Reinvestigate", "button button-sm");
+          reinvestigateBtn.type = "button";
+          reinvestigateBtn.onclick = () => investigateSingleAlert(alert.alert_id, false, reinvestigateBtn);
+
+          group.append(link, review, reinvestigateBtn);
+          actionCell.append(group);
+        } else if (alert.alert_id) {
+          const investigateBtn = element("button", "Investigate", "button button-sm primary");
+          investigateBtn.type = "button";
+          investigateBtn.onclick = () => investigateSingleAlert(alert.alert_id, true, investigateBtn);
+          actionCell.append(investigateBtn);
+        } else {
+          actionCell.append(element("span", "No report yet", "muted"));
+        }
+        row.append(idCell, ruleCell, element("td", valueOrUnavailable(alert.alert_date)), recommendationCell, confidenceCell, actionCell);
+        ["Alert", "Triggered rule", "Alert date", "Recommendation", "Confidence", "Report"].forEach((label, index) => {
+          row.children[index].dataset.label = label;
+        });
+        rows.append(row);
+      }
+    }
+
+    function renderList(id, items, emptyText) {
+      const container = $(id);
+      container.replaceChildren();
+      if (!Array.isArray(items) || !items.length) {
+        container.append(element("p", emptyText, "muted"));
+        return;
+      }
+      const uniqueItems = [...new Set(items.map(item => String(item ?? "").trim()).filter(Boolean))];
+      if (!uniqueItems.length) {
+        container.append(element("p", emptyText, "muted"));
+        return;
+      }
+      const list = element("ul", null, "list");
+      for (const item of uniqueItems) list.append(element("li", valueOrUnavailable(item)));
+      container.append(list);
+    }
+
+    function renderEvidence(items) {
+      const container = $("evidence");
+      container.replaceChildren();
+      if (!Array.isArray(items) || !items.length) {
+        container.append(element("p", "No evidence was recorded for this report.", "muted"));
+        return;
+      }
+
+      const table = element("table", null, "evidence-table");
+      const thead = element("thead");
+      const headRow = element("tr");
+      ["Finding", "Source", "Record ID"].forEach(label => {
+        const th = element("th", label);
+        th.scope = "col";
+        headRow.append(th);
+      });
+      thead.append(headRow);
+      table.append(thead);
+
+      const tbody = element("tbody");
+      const seenEvidence = new Set();
+      const uniqueEvidence = [];
+      for (const item of items) {
+        const record = item && typeof item === "object" ? item : {};
+        const key = [record.source || "", record.record_id || "", record.fact || ""].join("|");
+        if (!seenEvidence.has(key)) {
+          seenEvidence.add(key);
+          uniqueEvidence.push(record);
+        }
+      }
+      for (const record of uniqueEvidence.slice(0, 8)) {
+        const row = element("tr");
+
+        const factCell = element("td", valueOrUnavailable(record.fact), "evidence-fact-cell");
+        factCell.dataset.label = "Finding";
+
+        const sourceCell = element("td", valueOrUnavailable(record.source), "mono");
+        sourceCell.dataset.label = "Source";
+
+        const idCell = element("td", valueOrUnavailable(record.record_id), "evidence-id-cell");
+        idCell.dataset.label = "Record ID";
+
+        row.append(factCell, sourceCell, idCell);
+        tbody.append(row);
+      }
+
+      table.append(tbody);
+      container.append(table);
+    }
+
+    function renderReport(alert) {
+      const run = alert.latest_run;
+      if (!run) {
+        setState($("report-state"), "No investigation report yet", "This alert has not been investigated.");
+        return;
+      }
+      if (!run.dossier || typeof run.dossier !== "object" || Array.isArray(run.dossier)) throw new Error("Invalid report");
+      const dossier = run.dossier;
+      currentReport = alert;
+      $("review-form").reset();
+      $("review-form").hidden = true;
+      $("review-open").setAttribute("aria-expanded", "false");
+      $("review-message").textContent = "";
+      $("review-status").textContent = alert.status && alert.status.startsWith("REVIEWED_")
+        ? `Alert status: ${alert.status.slice("REVIEWED_".length)} from a prior review. You can submit another review.`
+        : "Review the evidence, then continue with the agent recommendation or select a different verdict.";
+      updateReviewAction();
+      const rule = ruleFor(alert.rule_id);
+      $("report-title").textContent = valueOrUnavailable(alert.alert_id);
+      $("report-customer").textContent = `Customer: ${valueOrUnavailable(alert.customer_id)}`;
+      $("report-alert-date").textContent = `Alert date: ${valueOrUnavailable(alert.alert_date)}`;
+      $("report-generated").textContent = `Generated: ${valueOrUnavailable(run.run_time_ist)}`;
+      const rec = badge(run.recommendation, "Recommendation: ");
+      $("report-recommendation").className = rec.className;
+      $("report-recommendation").textContent = rec.textContent;
+      const conf = badge(run.confidence, "Confidence: ");
+      $("report-confidence").className = conf.className;
+      $("report-confidence").textContent = conf.textContent;
+
+      const decisionSection = document.querySelector(".decision");
+      if (decisionSection) {
+        const borderColors = { CLEAR: "var(--success)", VERIFY: "var(--warning)", ESCALATE: "var(--danger)" };
+        decisionSection.style.borderLeftColor = borderColors[run.recommendation] || "var(--primary)";
+      }
+
+      const summaryContainer = $("report-summary");
+      summaryContainer.replaceChildren();
+      const summaryItems = Array.isArray(dossier.summary)
+        ? dossier.summary
+        : typeof dossier.summary === "string" && dossier.summary
+          ? dossier.summary.split(/\n|\.\s+/).filter(Boolean)
+          : ["No summary was provided."];
+      const summaryList = element("ul", null, "list");
+      for (const item of summaryItems) summaryList.append(element("li", valueOrUnavailable(item)));
+      summaryContainer.append(summaryList);
+
+      $("confidence-reason").textContent = dossier.confidence_reason || "No confidence explanation was provided.";
+      $("rule-name").textContent = `${valueOrUnavailable(alert.rule_id)} — ${rule.name}`;
+      $("rule-description").textContent = rule.description;
+      $("observed-label").textContent = rule.observed;
+      $("threshold-label").textContent = rule.threshold;
+      $("observed-value").textContent = formattedValue(alert.observed_value, rule.unit);
+      $("threshold-value").textContent = formattedValue(alert.threshold_value, rule.unit);
+      renderList("red-flags", dossier.red_flags, "No red flags were recorded.");
+      renderEvidence(dossier.evidence);
+      $("questions-section").hidden = run.recommendation !== "VERIFY";
+      renderList("questions", dossier.customer_questions, "No customer questions were provided.");
+      if ($("chat-context-banner")) {
+        $("chat-context-banner").hidden = false;
+        $("chat-active-alert-id").textContent = `${alert.alert_id} (Cust: ${alert.customer_id || "N/A"})`;
+      }
+      $("report-state").hidden = true;
+      $("report-content").hidden = false;
+    }
+
+    async function showReport(alertId, openReview = false) {
+      const requestId = ++detailRequest;
+      currentReport = null;
+      $("library-view").hidden = true;
+      $("report-view").hidden = false;
+      $("report-content").hidden = true;
+      setState($("report-state"), "Loading report", "Please wait a moment.");
+      try {
+        const alert = await fetchJson(`/api/alerts/${encodeURIComponent(alertId)}`);
+        if (requestId !== detailRequest) return;
+        renderReport(alert);
+        if (openReview && currentReport) {
+          toggleReview(true);
+          $("human-review").scrollIntoView();
+          $("reviewer").focus();
+        }
+      } catch (error) {
+        if (requestId !== detailRequest) return;
+        setState($("report-state"), "Unable to load this report", "The report may be unavailable or could not be read. Please try again.", true, () => showReport(alertId, openReview));
+      }
+    }
+
+    function navigate() {
+      const isAnalyst = location.hash === "#analyst";
+      const isAdmin = location.hash === "#admin" || location.hash.startsWith("#admin/");
+      const isPipeline = location.hash === "#pipeline";
+      const isReport = !isAdmin && !isAnalyst && !isPipeline;
+
+      $("analyst-view").hidden = true;
+      $("admin-view").hidden = !isAdmin;
+      $("pipeline-view").hidden = !isPipeline;
+      if ($("analyst-nav")) $("analyst-nav").toggleAttribute("aria-current", isAnalyst);
+      $("admin-nav").toggleAttribute("aria-current", isAdmin);
+      $("pipeline-nav").toggleAttribute("aria-current", isPipeline);
+      $("reports-nav").toggleAttribute("aria-current", isReport || isAnalyst);
+
+      if (isPipeline) {
+        $("pipeline-nav").setAttribute("aria-current", "page");
+        detailRequest++;
+        adminRequest++;
+        $("library-view").hidden = true;
+        $("report-view").hidden = true;
+        if (!libraryLoaded) loadAlerts();
+        renderPipelineAlerts();
+        startPipelineLogPolling();
+        return;
+      }
+      stopPipelineLogPolling();
+
+      if (isAnalyst) {
+        detailRequest++;
+        adminRequest++;
+        $("report-view").hidden = true;
+        $("library-view").hidden = false;
+        if (!libraryLoaded) loadAlerts();
+        toggleFloatingChat(true);
+        return;
+      }
+
+      if (isAdmin) {
+        $("admin-nav").setAttribute("aria-current", "page");
+        detailRequest++;
+        $("library-view").hidden = true;
+        $("report-view").hidden = true;
+        if ($("chat-context-banner")) $("chat-context-banner").hidden = true;
+        if (location.hash === "#admin") {
+          loadAdmin(adminOffset);
+        } else {
+          try {
+            showAdminRun(decodeURIComponent(location.hash.slice("#admin/".length)));
+          } catch (error) {
+            adminRequest++;
+            $("admin-library").hidden = false;
+            $("admin-detail").hidden = true;
+            setState($("admin-state"), "Invalid investigation link", "Return to the Admin Panel and select an investigation.", true);
+          }
+        }
+        return;
+      }
+      adminRequest++;
+      $("reports-nav").setAttribute("aria-current", "page");
+      const prefix = location.hash.startsWith("#review/") ? "#review/" : "#report/";
+      if (location.hash.startsWith(prefix)) {
+        try {
+          const id = decodeURIComponent(location.hash.slice(prefix.length));
+          if (id) { showReport(id, prefix === "#review/"); return; }
+        } catch (error) {
+          detailRequest++;
+          $("library-view").hidden = true;
+          $("report-view").hidden = false;
+          $("report-content").hidden = true;
+          setState($("report-state"), "Invalid report link", "Return to reports and select an alert.", true);
+          return;
+        }
+      }
+      detailRequest++;
+      $("report-view").hidden = true;
+      $("library-view").hidden = false;
+      if ($("chat-context-banner")) $("chat-context-banner").hidden = true;
+      if (!libraryLoaded) loadAlerts();
+    }
+
+    $("refresh").addEventListener("click", loadAlerts);
+    $("search").addEventListener("input", renderLibrary);
+    $("recommendation-filter").addEventListener("change", renderLibrary);
+    $("confidence-filter").addEventListener("change", renderLibrary);
+    $("print").addEventListener("click", () => window.print());
+
+    function toggleReview(open) {
+      $("review-form").hidden = !open;
+      $("review-open").setAttribute("aria-expanded", String(open));
+      if (open) $("reviewer").focus();
+    }
+
+    function updateReviewAction() {
+      const override = $("review-action").value === "OVERRIDE";
+      $("review-verdict-wrap").hidden = !override;
+      $("review-verdict").required = override;
+      $("review-notes").required = override;
+      $("review-notes-hint").textContent = override ? "(required for override)" : "(optional)";
+      for (const option of $("review-verdict").options) {
+        option.disabled = Boolean(option.value && currentReport && option.value === currentReport.latest_run.recommendation);
+      }
+      if ($("review-verdict").selectedOptions[0].disabled) $("review-verdict").value = "";
+    }
+
+    $("review-open").addEventListener("click", () => toggleReview($("review-form").hidden));
+    $("review-cancel").addEventListener("click", () => toggleReview(false));
+    $("review-action").addEventListener("change", updateReviewAction);
+    $("review-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!currentReport) return;
+      const report = currentReport;
+      const requestId = detailRequest;
+      const action = $("review-action").value;
+      const reviewer = $("reviewer").value.trim();
+      const notes = $("review-notes").value.trim();
+      if (!reviewer || (action === "OVERRIDE" && !notes)) {
+        $("review-message").textContent = "Enter a reviewer name and justification for an override.";
+        return;
+      }
+      $("review-submit").disabled = true;
+      $("review-message").textContent = "";
+      try {
+        const response = await fetch(`/api/alerts/${encodeURIComponent(report.alert_id)}/review`, {
+          method: "POST",
+          headers: { "Accept": "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            final_verdict: action === "APPROVE" ? report.latest_run.recommendation : $("review-verdict").value,
+            run_key: report.latest_run.run_key,
+            reviewer,
+            notes
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Unable to submit review.");
+        libraryLoaded = false;
+        if (requestId !== detailRequest) return;
+        report.status = result.new_status;
+        $("review-status").textContent = `Review saved. Current decision: ${result.final_verdict}.`;
+        toggleReview(false);
+      } catch (error) {
+        if (requestId === detailRequest) $("review-message").textContent = error.message || "Unable to submit review.";
+      } finally {
+        $("review-submit").disabled = false;
+      }
+    });
+
+    $("admin-filter").addEventListener("submit", event => {
+      event.preventDefault();
+      adminFilter = $("admin-search").value.trim();
+      loadAdmin(0);
+    });
+    $("admin-refresh").addEventListener("click", () => loadAdmin(adminOffset));
+    $("admin-prev").addEventListener("click", () => loadAdmin(Math.max(0, adminOffset - adminPageSize)));
+    $("admin-next").addEventListener("click", () => {
+      if (adminNextOffset !== null) loadAdmin(adminNextOffset);
+    });
+
+    // =========================================================================
+    // AI Analyst Chatbot Client Handlers
+    // =========================================================================
+    async function askAnalyst(questionText) {
+      const q = (questionText || "").trim();
+      if (!q) return;
+
+      const stream = $("chat-stream");
+      const submitBtn = $("chat-submit");
+      const inputField = $("chat-input");
+      const historyForRequest = chatHistory.slice(-10);
+
+      const userBubble = element("div", q, "chat-msg chat-msg-user");
+      stream.append(userBubble);
+      inputField.value = "";
+      submitBtn.disabled = true;
+
+      const loadingBubble = element("div", null, "chat-msg chat-msg-assistant");
+      loadingBubble.innerHTML = `<div class="chat-summary-box" style="background:var(--surface-subtle);border-color:var(--border);">
+        <div class="chat-summary-title" style="color:var(--primary);">Analyzing Intent &amp; Running BigQuery Query...</div>
+        <p class="chat-summary-text" style="color:var(--muted);">Evaluating schema and compiling safe read-only SQL...</p>
+      </div>`;
+      stream.append(loadingBubble);
+      stream.scrollTop = stream.scrollHeight;
+
+      try {
+        const resp = await fetch("/api/analyst/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: q,
+            conversation_history: historyForRequest,
+            include_sql: true,
+            max_rows: 50
+          })
+        });
+        const data = await resp.json();
+        loadingBubble.remove();
+
+        const assistantCard = element("div", null, "chat-msg chat-msg-assistant");
+
+        if (data.status === "CLARIFICATION_NEEDED") {
+          const clarifyBox = element("div", null, "clarify-card");
+          clarifyBox.append(element("div", data.business_summary || "Clarification needed", "clarify-title"));
+          if (Array.isArray(data.clarification_options) && data.clarification_options.length) {
+            const optsContainer = element("div", null, "clarify-options");
+            data.clarification_options.forEach(opt => {
+              const btn = element("button", `${opt.label}: ${opt.description || opt.value}`, "clarify-btn");
+              btn.type = "button";
+              btn.addEventListener("click", () => askAnalyst(opt.value));
+              optsContainer.append(btn);
+            });
+            clarifyBox.append(optsContainer);
+          }
+          assistantCard.append(clarifyBox);
+        } else {
+          const summaryBox = element("div", null, "chat-summary-box");
+          if (data.status === "ERROR") {
+            summaryBox.style.background = "var(--danger-bg)";
+            summaryBox.style.borderColor = "var(--danger-border)";
+            const errTitle = element("div", "❌ Query Safety / Execution Error", "chat-summary-title");
+            errTitle.style.color = "var(--danger)";
+            const errText = element("p", data.error_message || data.business_summary, "chat-summary-text");
+            errText.style.color = "#991b1b";
+            summaryBox.append(errTitle, errText);
+          } else {
+            summaryBox.append(element("div", "💼 Business Summary", "chat-summary-title"));
+            summaryBox.append(element("p", data.business_summary, "chat-summary-text"));
+          }
+          assistantCard.append(summaryBox);
+
+          if (Array.isArray(data.result_highlights) && data.result_highlights.length) {
+            const highlightsWrap = element("div", null, "chat-highlights");
+            data.result_highlights.forEach(h => {
+              highlightsWrap.append(element("span", h, "chat-highlight-badge"));
+            });
+            assistantCard.append(highlightsWrap);
+          }
+
+          if (Array.isArray(data.detailed_data) && data.detailed_data.length > 0) {
+            const tableWrap = element("div", null, "chat-table-container");
+            const tbl = element("table", null, "chat-table");
+            const thead = element("thead");
+            const trHead = element("tr");
+            const cols = data.data_columns || Object.keys(data.detailed_data[0]);
+            cols.forEach(col => trHead.append(element("th", col)));
+            thead.append(trHead);
+            tbl.append(thead);
+
+            const tbody = element("tbody");
+            data.detailed_data.slice(0, 25).forEach(row => {
+              const tr = element("tr");
+              cols.forEach(col => {
+                let cellVal = row[col];
+                if (typeof cellVal === "number") cellVal = cellVal.toLocaleString("en-IN");
+                else if (typeof cellVal === "object" && cellVal !== null) cellVal = JSON.stringify(cellVal);
+                tr.append(element("td", String(cellVal !== undefined && cellVal !== null ? cellVal : "-")));
+              });
+              tbody.append(tr);
+            });
+            tbl.append(tbody);
+            tableWrap.append(tbl);
+            assistantCard.append(tableWrap);
+            if (data.detailed_data.length > 25) {
+              assistantCard.append(element("small", `Showing first 25 of ${data.detailed_data.length} rows returned.`, "side-note"));
+            }
+          }
+
+          if (data.generated_sql) {
+            const accordion = element("details", null, "chat-sql-accordion");
+            const summary = element("summary", null, "chat-sql-summary");
+            summary.innerHTML = `<span>🔍 Generated BigQuery SQL</span><span style="font-size:11px;color:#38bdf8;">✔ Read-Only Validated</span>`;
+            const pre = element("pre", data.generated_sql, "chat-sql-code");
+            const actions = element("div", null, "chat-sql-actions");
+            const copyBtn = element("button", "📋 Copy SQL", "copy-sql-btn");
+            copyBtn.type = "button";
+            copyBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              navigator.clipboard.writeText(data.generated_sql).then(() => {
+                copyBtn.textContent = "✔ Copied!";
+                setTimeout(() => { copyBtn.textContent = "📋 Copy SQL"; }, 2000);
+              });
+            });
+            actions.append(copyBtn);
+            accordion.append(summary, pre, actions);
+            assistantCard.append(accordion);
+          }
+
+          const metaBar = element("div", null, "chat-meta-bar");
+          metaBar.append(element("span", `⏱ ${data.execution_time_ms} ms`, "chat-meta-tag"));
+          if (data.rows_count !== undefined) metaBar.append(element("span", `📋 ${data.rows_count} rows`, "chat-meta-tag"));
+          if (data.tables_accessed && data.tables_accessed.length) {
+            metaBar.append(element("span", `🗄 Tables: ${data.tables_accessed.join(", ")}`, "chat-meta-tag"));
+          }
+          if (data.bytes_processed) {
+            const mb = (data.bytes_processed / (1024 * 1024)).toFixed(2);
+            metaBar.append(element("span", `💾 ${mb} MB scanned`, "chat-meta-tag"));
+          }
+          assistantCard.append(metaBar);
+        }
+
+        stream.append(assistantCard);
+        rememberChatTurn(q, data.business_summary || data.error_message || "Request completed.");
+      } catch (err) {
+        loadingBubble.remove();
+        const errCard = element("div", null, "chat-msg chat-msg-assistant");
+        errCard.innerHTML = `<div class="chat-summary-box" style="background:var(--danger-bg);border-color:var(--danger-border);">
+          <div class="chat-summary-title" style="color:var(--danger);">Connection Error</div>
+          <p class="chat-summary-text" style="color:#991b1b;">Failed to reach analytics assistant: ${err.message}</p>
+        </div>`;
+        stream.append(errCard);
+        rememberChatTurn(q, `Connection error: ${err.message}`);
+      } finally {
+        submitBtn.disabled = false;
+        stream.scrollTop = stream.scrollHeight;
+        inputField.focus();
+      }
+    }
+
+    $("chat-form").addEventListener("submit", e => {
+      e.preventDefault();
+      askAnalyst($("chat-input").value);
+    });
+
+    $("prompt-suggestions").addEventListener("click", e => {
+      const chip = e.target.closest(".chat-chip");
+      if (chip && chip.dataset.q) {
+        askAnalyst(chip.dataset.q);
+      }
+    });
+
+    if ($("floating-chat-toggle")) {
+      $("floating-chat-toggle").addEventListener("click", () => toggleFloatingChat());
+    }
+    if ($("chat-close-btn")) {
+      $("chat-close-btn").addEventListener("click", () => toggleFloatingChat(false));
+    }
+    if ($("chat-expand-btn")) {
+      $("chat-expand-btn").addEventListener("click", () => toggleExpandChat());
+    }
+    if ($("chat-clear-btn")) {
+      $("chat-clear-btn").addEventListener("click", () => clearChat());
+    }
+    if ($("analyst-nav")) {
+      $("analyst-nav").addEventListener("click", (e) => {
+        e.preventDefault();
+        toggleFloatingChat(true);
+      });
+    }
+    if ($("chat-ask-context-btn")) {
+      $("chat-ask-context-btn").addEventListener("click", () => {
+        if (currentReport) {
+          askAnalyst(`Explain alert ${currentReport.alert_id} for customer ${currentReport.customer_id} and summarize findings for rule ${currentReport.rule_id}`);
+        }
+      });
+    }
+
+    window.addEventListener("keydown", e => {
+      if (e.key === "Escape" && $("floating-chat-widget") && $("floating-chat-widget").classList.contains("is-open")) {
+        toggleFloatingChat(false);
+      }
+    });
+
+    async function triggerPipeline(endpoint, btn, extraPayload = {}) {
+      const statusEl = $("pipeline-status");
+      const outputEl = $("pipeline-output");
+      const batchId = null;
+      const originalText = btn.textContent;
+
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      statusEl.hidden = false;
+      setState(statusEl, "Running pipeline...", `Calling ${endpoint}`);
+      outputEl.hidden = true;
+
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ batch_id: batchId, ...extraPayload }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        setState(statusEl, "Completed", `Finished ${endpoint}`);
+        outputEl.textContent = JSON.stringify(data, null, 2);
+        outputEl.hidden = false;
+        loadAlerts();
+      } catch (err) {
+        setState(statusEl, "Pipeline failed", err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    async function investigateSingleAlert(alertId, onlyPending, btn) {
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = onlyPending ? "Investigating..." : "Reinvestigating...";
+      try {
+        const res = await fetch("/api/pipeline/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ single_alert_id: alertId, only_pending: onlyPending }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        await loadAlerts();
+      } catch (err) {
+        alert(`Failed to investigate ${alertId}: ${err.message}`);
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    let pipelineLogTimer = null;
+
+    function clearPipelineTerminal() {
+      const term = $("pipeline-terminal");
+      if (term) term.textContent = "";
+    }
+
+    async function fetchPipelineLogs() {
+      try {
+        const res = await fetch("/api/pipeline/logs");
+        if (!res.ok) return;
+        const data = await res.json();
+        const logs = Array.isArray(data.logs) ? data.logs : [];
+        const term = $("pipeline-terminal");
+        if (!term) return;
+        const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+        term.textContent = logs.length ? logs.join("\n") : "Waiting for pipeline activity...";
+        if (atBottom) term.scrollTop = term.scrollHeight;
+      } catch (_) {}
+    }
+
+    function startPipelineLogPolling() {
+      fetchPipelineLogs();
+      if (!pipelineLogTimer) {
+        pipelineLogTimer = setInterval(fetchPipelineLogs, 1500);
+      }
+    }
+
+    function stopPipelineLogPolling() {
+      if (pipelineLogTimer) {
+        clearInterval(pipelineLogTimer);
+        pipelineLogTimer = null;
+      }
+    }
+
+    let pipelinePage = 1;
+    const PIPELINE_PAGE_SIZE = 15;
+
+    function changePipelinePage(delta) {
+      pipelinePage += delta;
+      renderPipelineAlerts();
+    }
+
+    function renderPipelineAlerts() {
+      const tbody = $("pipeline-alert-rows");
+      if (!tbody) return;
+      const search = ($("pipeline-search")?.value || "").trim().toLowerCase();
+      const filtered = alerts.filter(a => String(a.alert_id || "").toLowerCase().includes(search));
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / PIPELINE_PAGE_SIZE));
+      if (pipelinePage > totalPages) pipelinePage = totalPages;
+      if (pipelinePage < 1) pipelinePage = 1;
+
+      const start = (pipelinePage - 1) * PIPELINE_PAGE_SIZE;
+      const pageItems = filtered.slice(start, start + PIPELINE_PAGE_SIZE);
+
+      $("pipeline-alert-count").textContent = `${total} ${total === 1 ? "alert" : "alerts"}`;
+      $("pipeline-page-info").textContent = `Page ${pipelinePage} of ${totalPages}`;
+      $("pipeline-prev").disabled = pipelinePage <= 1;
+      $("pipeline-next").disabled = pipelinePage >= totalPages;
+
+      tbody.replaceChildren();
+      if (!pageItems.length) {
+        const emptyRow = element("tr");
+        const td = element("td", alerts.length ? "No matching alerts." : "No alerts available.", "muted");
+        td.colSpan = 5;
+        emptyRow.append(td);
+        tbody.append(emptyRow);
+        return;
+      }
+
+      for (const alert of pageItems) {
+        const row = element("tr");
+        const idCell = element("td", valueOrUnavailable(alert.alert_id), "mono");
+        const ruleCell = element("td", valueOrUnavailable(alert.rule_id), "mono");
+        ruleCell.append(element("span", ruleFor(alert.rule_id).name, "rule-subtitle"));
+        const dateCell = element("td", valueOrUnavailable(alert.alert_date));
+        const hasReport = Boolean(alert.run_time_ist);
+        const statusCell = element("td");
+        statusCell.append(hasReport ? badge(alert.recommendation) : element("span", "Pending", "muted"));
+
+        const actionCell = element("td");
+        if (alert.alert_id) {
+          const btn = element("button", hasReport ? "Reinvestigate" : "Investigate", hasReport ? "button button-sm" : "button button-sm primary");
+          btn.type = "button";
+          btn.onclick = () => investigateSingleAlert(alert.alert_id, !hasReport, btn);
+          actionCell.append(btn);
+        }
+        row.append(idCell, ruleCell, dateCell, statusCell, actionCell);
+        tbody.append(row);
+      }
+    }
+
+    window.addEventListener("hashchange", navigate);
+    restoreChatHistory();
+    navigate();
+  </script>
+</body>
+</html>
