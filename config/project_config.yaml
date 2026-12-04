@@ -1,0 +1,34 @@
+# ==============================================================================
+# Card Risk Tracker - Project Configuration
+# Environment, GCS Bucket, BigQuery Dataset Names, Timezone and Parameters
+# ==============================================================================
+
+project:
+  name: "card-risk-tracker"
+  environment: "production"
+  timezone: "Asia/Kolkata"
+  utc_offset: "+05:30"
+
+gcs:
+  bucket_name: "prj-imp-act-fraud-fraud-data"
+  raw_prefix: "raw_data"
+  notes_prefix: "raw_data/notes"
+
+bigquery:
+  datasets:
+    bronze: "card_bronze"
+    silver: "card_silver"
+    gold: "card_gold"
+  location: "US"
+
+batch:
+  id_prefix: "B_"
+  id_format: "%y%m%d_%H%M"
+
+rules:
+  evaluation_month: "2026-09"
+  baseline_months:
+    start_date: "2026-07-01"
+    end_date: "2026-08-31"
+    num_days: 62
+  config_file: "config/rule_config.csv"

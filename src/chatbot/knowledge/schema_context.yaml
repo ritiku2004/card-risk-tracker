@@ -1,0 +1,623 @@
+version: "2.0"
+warehouse: "bigquery"
+default_datasets:
+  - card_silver
+  - card_gold
+
+relationships:
+  - from: "card_gold.alerts.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links triggered risk alerts to cardholder master records"
+  - from: "card_silver.card_transactions.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links card purchase transactions to cardholder"
+  - from: "card_silver.card_transactions.merchant_id"
+    to: "card_silver.merchants.merchant_id"
+    type: "many_to_one"
+    description: "Links transactions to merchant metadata and risk tier"
+  - from: "card_gold.alerts.alert_id"
+    to: "card_gold.agent_runs.alert_id"
+    type: "one_to_many"
+    description: "Links alerts to historical autonomous investigation dossiers"
+  - from: "card_silver.disputes.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links chargebacks/disputes to customer"
+  - from: "card_silver.disputes.txn_id"
+    to: "card_silver.card_transactions.txn_id"
+    type: "many_to_one"
+    description: "Links disputes to the disputed transaction"
+  - from: "card_silver.card_repayments.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links card repayments to customer"
+  - from: "card_silver.account_events.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links security modifications (phone/email/password/address) to customer"
+  - from: "card_silver.notes.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links support call logs and travel notices to customer"
+  - from: "card_silver.notes.merchant_id"
+    to: "card_silver.merchants.merchant_id"
+    type: "many_to_one"
+    description: "Links support notes to referenced merchant"
+  - from: "card_silver.cards.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links issued payment cards to cardholder"
+  - from: "card_silver.customer_contact.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "one_to_one"
+    description: "Links restricted PII/KYC contact details to customer"
+  - from: "card_gold.customer_profile.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "one_to_one"
+    description: "Links 62-day behavioral baseline metrics to customer"
+  - from: "card_gold.monthly_card_summary.customer_id"
+    to: "card_silver.customers.customer_id"
+    type: "many_to_one"
+    description: "Links monthly spend vs repayment summaries to customer"
+  - from: "card_gold.merchant_fraud_links.merchant_id"
+    to: "card_silver.merchants.merchant_id"
+    type: "one_to_one"
+    description: "Links common-point-of-compromise metrics to merchant"
+
+tables:
+  card_silver.customers:
+    table_id: "customers"
+    dataset_id: "card_silver"
+    business_name: "Customer Master"
+    description: "Clean, deduplicated customer master dimensions, income, and credit limits."
+    primary_keys: ["customer_id"]
+    partition_keys: []
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["customer", "customers", "client", "cardholder", "user", "account holder", "kyc"]
+    common_joins:
+      - "card_silver.card_transactions.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Unique standardized customer identifier (e.g. CUST_0001, C_1028, 12345)"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "full_name"
+        data_type: "STRING"
+        description: "Cleaned customer full name"
+      - name: "home_city"
+        data_type: "STRING"
+        description: "Standardized 3-letter city code of customer residence (e.g. DEL, BOM, BLR)"
+      - name: "occupation"
+        data_type: "STRING"
+        description: "Customer occupation or employment classification"
+      - name: "monthly_income"
+        data_type: "NUMERIC"
+        description: "Customer self-reported monthly income in INR"
+      - name: "credit_limit"
+        data_type: "NUMERIC"
+        description: "Assigned credit card spending limit in INR"
+      - name: "customer_since"
+        data_type: "DATE"
+        description: "Date the customer account was established"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.card_transactions:
+    table_id: "card_transactions"
+    dataset_id: "card_silver"
+    business_name: "Card Transactions / Purchases"
+    description: "Individual card purchases and swipe transactions across IN_STORE, ONLINE, and ATM channels."
+    primary_keys: ["txn_id"]
+    partition_keys: ["txn_timestamp"]
+    clustering_keys: ["customer_id", "merchant_id"]
+    sensitivity: "internal"
+    business_synonyms: ["transaction", "transactions", "purchase", "purchases", "spend", "swipes", "sales", "revenue", "velocity", "device", "devices"]
+    common_joins:
+      - "card_silver.card_transactions.customer_id = card_silver.customers.customer_id"
+      - "card_silver.card_transactions.merchant_id = card_silver.merchants.merchant_id"
+    columns:
+      - name: "txn_id"
+        data_type: "STRING"
+        description: "Unique transaction identifier (e.g. TXN-...)"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Foreign key to customer identifier"
+        is_clustering_key: true
+      - name: "merchant_id"
+        data_type: "STRING"
+        description: "Foreign key to merchant identifier"
+        is_clustering_key: true
+      - name: "amount"
+        data_type: "NUMERIC"
+        description: "Transaction value in INR"
+      - name: "channel"
+        data_type: "STRING"
+        description: "Transaction channel: IN_STORE, ONLINE, or ATM"
+      - name: "txn_city"
+        data_type: "STRING"
+        description: "Standardized 3-letter city code where transaction occurred"
+      - name: "txn_timestamp"
+        data_type: "DATETIME"
+        description: "Local transaction datetime in Indian Standard Time (IST)"
+        is_partition_key: true
+      - name: "status"
+        data_type: "STRING"
+        description: "Authorization outcome: APPROVED or DECLINED"
+
+  card_silver.merchants:
+    table_id: "merchants"
+    dataset_id: "card_silver"
+    business_name: "Merchants / Retailers"
+    description: "Merchant dimension master including category, risk tier, and location."
+    primary_keys: ["merchant_id"]
+    partition_keys: []
+    clustering_keys: ["merchant_id"]
+    sensitivity: "internal"
+    business_synonyms: ["merchant", "merchants", "vendor", "store", "retailer", "shop"]
+    common_joins:
+      - "card_silver.card_transactions.merchant_id = card_silver.merchants.merchant_id"
+    columns:
+      - name: "merchant_id"
+        data_type: "STRING"
+        description: "Unique merchant identifier (e.g. M-...)"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "merchant_name"
+        data_type: "STRING"
+        description: "Business trade name of merchant"
+      - name: "category"
+        data_type: "STRING"
+        description: "Merchant category (e.g. Electronics, Grocery, Jewelry, Travel)"
+      - name: "merchant_type"
+        data_type: "STRING"
+        description: "Merchant tier or operating status: HIGH_RISK, STANDARD"
+      - name: "city"
+        data_type: "STRING"
+        description: "Merchant base city code (e.g. DEL, BOM)"
+      - name: "onboarded_date"
+        data_type: "DATE"
+        description: "Calendar date merchant was accepted into network"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.card_repayments:
+    table_id: "card_repayments"
+    dataset_id: "card_silver"
+    business_name: "Card Repayments / Payments"
+    description: "Repayments and payments made to credit card balances, including payer and payment method."
+    primary_keys: ["repayment_id"]
+    partition_keys: ["paid_at"]
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["repayment", "repayments", "payment", "payments", "paying back", "bill payment", "overpayment", "mule"]
+    common_joins:
+      - "card_silver.card_repayments.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "repayment_id"
+        data_type: "STRING"
+        description: "Unique repayment identifier"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Foreign key to customer identifier"
+        is_clustering_key: true
+      - name: "paid_at"
+        data_type: "DATETIME"
+        description: "Repayment processing datetime in Indian Standard Time (IST)"
+        is_partition_key: true
+      - name: "amount"
+        data_type: "NUMERIC"
+        description: "Repayment amount in INR"
+      - name: "method"
+        data_type: "STRING"
+        description: "Payment channel normalized strictly to CASH or TRANSFER"
+      - name: "payer_name"
+        data_type: "STRING"
+        description: "Cleaned name of individual or entity funding the repayment"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.disputes:
+    table_id: "disputes"
+    dataset_id: "card_silver"
+    business_name: "Disputes / Chargebacks"
+    description: "Customer transaction disputes, chargebacks, and fraud complaints."
+    primary_keys: ["dispute_id"]
+    partition_keys: ["dispute_date"]
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["dispute", "disputes", "chargeback", "complaint", "fraud claim", "churn", "friendly fraud"]
+    common_joins:
+      - "card_silver.disputes.customer_id = card_silver.customers.customer_id"
+      - "card_silver.disputes.txn_id = card_silver.card_transactions.txn_id"
+    columns:
+      - name: "dispute_id"
+        data_type: "STRING"
+        description: "Unique dispute identifier"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Cardholder customer identifier lodging dispute"
+        is_clustering_key: true
+      - name: "txn_id"
+        data_type: "STRING"
+        description: "Target disputed transaction ID (foreign key to card_transactions.txn_id)"
+      - name: "dispute_date"
+        data_type: "DATE"
+        description: "Date dispute was officially lodged"
+        is_partition_key: true
+      - name: "reason"
+        data_type: "STRING"
+        description: "Dispute reason category (e.g. NOT_ME, NOT_RECEIVED)"
+      - name: "status"
+        data_type: "STRING"
+        description: "Current dispute status: OPEN, CONFIRMED_FRAUD, REJECTED"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.account_events:
+    table_id: "account_events"
+    dataset_id: "card_silver"
+    business_name: "Account Security Events"
+    description: "Security events on customer accounts including phone, email, address, and password changes."
+    primary_keys: ["event_id"]
+    partition_keys: ["event_time"]
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["security event", "events", "phone change", "email update", "password reset", "account change", "account takeover", "ato", "device"]
+    common_joins:
+      - "card_silver.account_events.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "event_id"
+        data_type: "STRING"
+        description: "Unique security event ID"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Target customer ID"
+        is_clustering_key: true
+      - name: "event_time"
+        data_type: "DATETIME"
+        description: "When the security modification occurred in IST"
+        is_partition_key: true
+      - name: "event_type"
+        data_type: "STRING"
+        description: "Event type: PHONE_CHANGE, EMAIL_CHANGE, ADDRESS_CHANGE, PASSWORD_RESET"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.notes:
+    table_id: "notes"
+    dataset_id: "card_silver"
+    business_name: "Customer & Merchant Notes"
+    description: "Structured silver representations of customer service, travel notice, and dispute support notes."
+    primary_keys: ["note_id"]
+    partition_keys: ["note_date"]
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["note", "notes", "call log", "support", "agent note", "customer service", "support notes", "travel notice"]
+    common_joins:
+      - "card_silver.notes.customer_id = card_silver.customers.customer_id"
+      - "card_silver.notes.merchant_id = card_silver.merchants.merchant_id"
+    columns:
+      - name: "note_id"
+        data_type: "STRING"
+        description: "Unique note identifier (e.g. note_01)"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Customer ID referenced in note"
+        is_clustering_key: true
+      - name: "merchant_id"
+        data_type: "STRING"
+        description: "Merchant ID referenced in note"
+      - name: "note_date"
+        data_type: "DATE"
+        description: "Date of note in IST"
+        is_partition_key: true
+      - name: "note_type"
+        data_type: "STRING"
+        description: "Categorical note type (e.g. Complaint, Dispute Inquiry, Travel Notice)"
+      - name: "note_text"
+        data_type: "STRING"
+        description: "Free-form customer support narrative"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "Timestamp when record was ingested (IST)"
+
+  card_silver.cards:
+    table_id: "cards"
+    dataset_id: "card_silver"
+    business_name: "Customer Cards"
+    description: "Clean card records with masked card numbers and card lifecycle status."
+    primary_keys: ["card_id"]
+    partition_keys: []
+    clustering_keys: ["customer_id"]
+    sensitivity: "pii_masked"
+    business_synonyms: ["card", "cards", "card status", "issued card", "card expiry"]
+    common_joins:
+      - "card_silver.cards.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "card_id"
+        data_type: "STRING"
+        description: "Unique card identifier"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Cardholder customer identifier"
+        is_clustering_key: true
+      - name: "card_number_masked"
+        data_type: "STRING"
+        description: "Masked card number showing final four digits"
+        pii_type: "credit_card"
+      - name: "expiry"
+        data_type: "STRING"
+        description: "Card expiry month and year"
+      - name: "card_status"
+        data_type: "STRING"
+        description: "Card lifecycle status"
+      - name: "issued_date"
+        data_type: "DATE"
+        description: "Card issuance date"
+
+  card_silver.customer_contact:
+    table_id: "customer_contact"
+    dataset_id: "card_silver"
+    business_name: "Customer Contact"
+    description: "Customer contact and identity records. Sensitive PII/PAN values require restricted access and masking."
+    primary_keys: ["customer_id"]
+    partition_keys: []
+    clustering_keys: ["customer_id"]
+    sensitivity: "restricted_pii"
+    business_synonyms: ["contact", "phone", "email", "address", "pincode", "date of birth", "pan"]
+    common_joins:
+      - "card_silver.customer_contact.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Customer identifier"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "date_of_birth"
+        data_type: "DATE"
+        description: "Customer date of birth"
+      - name: "phone"
+        data_type: "STRING"
+        description: "Customer phone number"
+        pii_type: "phone"
+      - name: "email"
+        data_type: "STRING"
+        description: "Customer email address"
+        pii_type: "email"
+      - name: "address"
+        data_type: "STRING"
+        description: "Customer postal address"
+      - name: "pincode"
+        data_type: "STRING"
+        description: "Customer postal code"
+      - name: "pan_number"
+        data_type: "STRING"
+        description: "Sensitive PAN identifier"
+        pii_type: "pan"
+
+  card_gold.customer_profile:
+    table_id: "customer_profile"
+    dataset_id: "card_gold"
+    business_name: "Customer Baseline Profile"
+    description: "Baseline customer risk profiles and 62-day baseline behavioral averages."
+    primary_keys: ["customer_id"]
+    partition_keys: []
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["profile", "customer profile", "baseline", "spending habits", "customer 360"]
+    common_joins:
+      - "card_gold.customer_profile.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Unique customer ID"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "avg_daily_spend"
+        data_type: "NUMERIC"
+        description: "Historical average daily spend in INR during baseline window"
+      - name: "cities_used"
+        data_type: "ARRAY<STRING>"
+        description: "List of city codes where card was physically swiped"
+      - name: "categories_used"
+        data_type: "ARRAY<STRING>"
+        description: "List of merchant categories frequented"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load ID"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "IST generation timestamp"
+
+  card_gold.monthly_card_summary:
+    table_id: "monthly_card_summary"
+    dataset_id: "card_gold"
+    business_name: "Monthly Card Summary"
+    description: "Monthly aggregated spend vs repayment velocity and third-party AML indicators."
+    primary_keys: ["customer_id", "summary_month"]
+    partition_keys: ["summary_month"]
+    clustering_keys: ["customer_id"]
+    sensitivity: "internal"
+    business_synonyms: ["monthly summary", "revenue this month", "monthly spend", "total repaid", "cash repaid", "repaid by others"]
+    common_joins:
+      - "card_gold.monthly_card_summary.customer_id = card_silver.customers.customer_id"
+    columns:
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Customer ID (clustered key)"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "summary_month"
+        data_type: "DATE"
+        description: "Calendar month partition key (YYYY-MM-01)"
+        is_primary_key: true
+        is_partition_key: true
+      - name: "month"
+        data_type: "STRING"
+        description: "Formatted calendar month string (e.g. '2026-09')"
+      - name: "total_spend"
+        data_type: "NUMERIC"
+        description: "Total approved purchase spend in INR during the calendar month"
+      - name: "total_repaid"
+        data_type: "NUMERIC"
+        description: "Total repayments applied to the card balance"
+      - name: "cash_repaid"
+        data_type: "NUMERIC"
+        description: "Repayments made in physical CASH deposits"
+      - name: "repaid_by_others"
+        data_type: "NUMERIC"
+        description: "Repayments funded by third-party names (AML indicator)"
+
+  card_gold.alerts:
+    table_id: "alerts"
+    dataset_id: "card_gold"
+    business_name: "Risk Alerts / Violations"
+    description: "Active fraud, AML, and spend spike alerts generated by benchmark risk rules R1-R4."
+    primary_keys: ["alert_id"]
+    partition_keys: ["alert_date"]
+    clustering_keys: ["customer_id", "rule_id"]
+    sensitivity: "internal"
+    business_synonyms: ["alert", "alerts", "fraud alert", "rule violation", "policy", "policies", "aml alert", "case"]
+    common_joins:
+      - "card_gold.alerts.customer_id = card_silver.customers.customer_id"
+      - "card_gold.alerts.alert_id = card_gold.agent_runs.alert_id"
+    columns:
+      - name: "alert_id"
+        data_type: "STRING"
+        description: "Unique alert ID (e.g. ALT-202609-001)"
+        is_primary_key: true
+      - name: "customer_id"
+        data_type: "STRING"
+        description: "Associated customer ID"
+        is_clustering_key: true
+      - name: "rule_id"
+        data_type: "STRING"
+        description: "Triggered rule: R1 (Spend Spike), R2 (Two Cities), R3 (Repeat Disputes), R4 (Overpayment)"
+        is_clustering_key: true
+      - name: "alert_date"
+        data_type: "DATE"
+        description: "Calendar date alert fired"
+        is_partition_key: true
+      - name: "observed_value"
+        data_type: "FLOAT64"
+        description: "The metric value observed"
+      - name: "threshold_value"
+        data_type: "FLOAT64"
+        description: "The policy threshold that was breached"
+      - name: "triggering_ids"
+        data_type: "STRING"
+        description: "Comma-separated transaction or dispute IDs causing the alert"
+      - name: "status"
+        data_type: "STRING"
+        description: "Alert status: NEW, INVESTIGATING, REVIEWED_CLEAR, REVIEWED_ESCALATE"
+
+  card_gold.merchant_fraud_links:
+    table_id: "merchant_fraud_links"
+    dataset_id: "card_gold"
+    business_name: "Merchant Fraud Links"
+    description: "Merchant common point of compromise (CPP) mart detecting cards defrauded within 30 days of physical store visits."
+    primary_keys: ["merchant_id"]
+    partition_keys: []
+    clustering_keys: ["merchant_id"]
+    sensitivity: "internal"
+    business_synonyms: ["merchant fraud", "compromised merchant", "cpp", "compromise point", "merchant risk"]
+    common_joins:
+      - "card_gold.merchant_fraud_links.merchant_id = card_silver.merchants.merchant_id"
+    columns:
+      - name: "merchant_id"
+        data_type: "STRING"
+        description: "Unique merchant identifier"
+        is_primary_key: true
+        is_clustering_key: true
+      - name: "merchant_name"
+        data_type: "STRING"
+        description: "Cleaned merchant trade name"
+      - name: "category"
+        data_type: "STRING"
+        description: "Merchant business category"
+      - name: "city"
+        data_type: "STRING"
+        description: "Standardized 3-letter city code where merchant operates"
+      - name: "cards_used"
+        data_type: "INT64"
+        description: "Count of distinct non-disputed cardholders making in-store purchases at merchant"
+      - name: "cards_later_defrauded"
+        data_type: "INT64"
+        description: "Count of distinct cards defrauded within 1-30 days following an in-store swipe at merchant"
+      - name: "batch_id"
+        data_type: "STRING"
+        description: "Batch load identifier"
+      - name: "load_timestamp"
+        data_type: "DATETIME"
+        description: "IST generation timestamp"
+
+  card_gold.agent_runs:
+    table_id: "agent_runs"
+    dataset_id: "card_gold"
+    business_name: "AI Agent Investigation Runs"
+    description: "Historical investigation runs, recommendations, confidence ratings, and JSON dossiers."
+    primary_keys: ["run_id"]
+    partition_keys: ["run_time"]
+    clustering_keys: ["alert_id"]
+    sensitivity: "internal"
+    business_synonyms: ["agent run", "investigation", "investigations", "investigation run", "case dossier", "recommendation", "verdict"]
+    common_joins:
+      - "card_gold.agent_runs.alert_id = card_gold.alerts.alert_id"
+    columns:
+      - name: "run_id"
+        data_type: "STRING"
+        description: "Unique investigation execution ID"
+        is_primary_key: true
+      - name: "alert_id"
+        data_type: "STRING"
+        description: "Target alert ID"
+        is_clustering_key: true
+      - name: "run_number"
+        data_type: "INT64"
+        description: "Run iteration number"
+      - name: "run_time"
+        data_type: "TIMESTAMP"
+        description: "Timestamp of execution in IST"
+        is_partition_key: true
+      - name: "recommendation"
+        data_type: "STRING"
+        description: "Verdict: ESCALATE, CLEAR, or VERIFY"
+      - name: "confidence"
+        data_type: "STRING"
+        description: "Confidence level: HIGH, MEDIUM, LOW"
+      - name: "output_json"
+        data_type: "JSON"
+        description: "Full structured case investigation dossier"

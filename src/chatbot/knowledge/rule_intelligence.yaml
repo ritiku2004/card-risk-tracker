@@ -1,0 +1,175 @@
+version: "1.0"
+rules:
+  R1:
+    rule_id: "R1"
+    rule_name: "SPEND_SPIKE"
+    display_name: "Spend Spike"
+    description: "Single-day approved spend exceeds 3x the customer's baseline daily average and meets minimum threshold (INR 50,000)."
+    fraud_types:
+      - "Account Takeover"
+      - "Velocity Fraud"
+      - "First Party Fraud"
+      - "Card Testing"
+    investigation_strategy:
+      primary_signals:
+        - "Velocity and single-day spend deviation vs 62-day baseline (card_gold.customer_profile)"
+        - "Account security changes within 48h prior (card_silver.account_events)"
+        - "New or HIGH_RISK merchants and off-hours online electronics/gift card spend"
+      secondary_signals:
+        - "Customer support call logs or pre-notified travel/large purchase notes (card_silver.notes)"
+        - "Transaction city vs customer home_city"
+    possible_outcomes:
+      true_positive:
+        verdict: "ESCALATE"
+        evidence:
+          - "Account security event (PHONE_CHANGE/EMAIL_CHANGE/PASSWORD_RESET) shortly before spike"
+          - "Unfamiliar HIGH_RISK or online merchants late at night"
+          - "Out-of-city transactions without prior notice"
+      false_positive:
+        verdict: "CLEAR"
+        evidence:
+          - "Customer notified bank in advance (recorded in card_silver.notes)"
+          - "Spend at previously visited merchants in home_city during normal daytime hours"
+          - "Seasonal or planned big-ticket purchase matching customer income profile"
+    root_cause_explanations:
+      escalate: "Spend spike coincided with suspicious security/merchant anomalies inconsistent with the customer's 62-day baseline."
+      clear: "Elevated single-day spend is corroborated by customer call notes or familiar home-city merchant patterns."
+      verify: "High spend occurred at a new merchant during normal hours with no prior call log and no account security modifications."
+
+  R2:
+    rule_id: "R2"
+    rule_name: "TWO_CITIES_VELOCITY"
+    display_name: "Two Cities Velocity"
+    description: "Two approved in-store card swipes occurred in different cities within 180 minutes (impossible physical travel)."
+    fraud_types:
+      - "Velocity Fraud"
+      - "Account Takeover"
+      - "Device Sharing Fraud"
+      - "Merchant Collusion"
+    investigation_strategy:
+      primary_signals:
+        - "Time gap and geographic distance between in-store swipes in different cities"
+        - "Common Point of Compromise (CPP) check on earlier merchants via card_gold.merchant_fraud_links"
+        - "Travel indicators (airline, rail, hotel transactions or travel notice in card_silver.notes)"
+      secondary_signals:
+        - "Account security modifications (card_silver.account_events)"
+        - "Historical cities_used in card_gold.customer_profile"
+    possible_outcomes:
+      true_positive:
+        verdict: "ESCALATE"
+        evidence:
+          - "Earlier visited merchant has cards_later_defrauded > 0 (skimming CPP)"
+          - "Impossible geographic transit with zero airline/rail/hotel bookings or travel notice"
+          - "Concurrent account credential modifications"
+      false_positive:
+        verdict: "CLEAR"
+        evidence:
+          - "Active travel notice in card_silver.notes covering transaction dates"
+          - "Confirmed flight, train, or hotel booking explaining city transition"
+          - "Neighboring cities within plausible driving distance for legitimate commute"
+    root_cause_explanations:
+      escalate: "Physical card swipes in distant cities lacked travel corroboration or linked back to a compromised merchant."
+      clear: "Cross-city usage is fully explained by documented travel bookings or an active travel notice."
+      verify: "Cities are plausibly drivable without flight records, but no travel notice is on file."
+
+  R3:
+    rule_id: "R3"
+    rule_name: "REPEAT_DISPUTES"
+    display_name: "Repeat Disputes"
+    description: "Customer filed 2 or more transaction disputes within a rolling 30-day window."
+    fraud_types:
+      - "Friendly Fraud"
+      - "Account Takeover"
+      - "First Party Fraud"
+    investigation_strategy:
+      primary_signals:
+        - "Prior dispute outcomes (REJECTED vs CONFIRMED_FRAUD) in card_silver.disputes"
+        - "Whether disputed merchants were frequented before or visited again after dispute"
+        - "Channel of disputed transactions (IN_STORE chip/PIN vs ONLINE)"
+      secondary_signals:
+        - "Lost/stolen or credential change events prior to disputed charges"
+        - "Support call narratives in card_silver.notes"
+    possible_outcomes:
+      true_positive:
+        verdict: "ESCALATE"
+        evidence:
+          - "Friendly fraud indicators: repeat in-store disputes at familiar merchants with continued patronage"
+          - "Prior disputes marked REJECTED"
+          - "Confirmed account compromise requiring card reissuance"
+      false_positive:
+        verdict: "CLEAR"
+        evidence:
+          - "Card reported lost/stolen before charges at unfamiliar merchants and no abuse history"
+    root_cause_explanations:
+      escalate: "Dispute pattern exhibits repeat claim abuse at familiar/in-store merchants or ongoing compromise."
+      clear: "Disputes align with verified prior card loss at unfamiliar merchants."
+      verify: "Online disputes at unfamiliar merchants require cardholder confirmation as no lost-card report exists."
+
+  R4:
+    rule_id: "R4"
+    rule_name: "OVERPAYING_THE_CARD"
+    display_name: "Overpaying the Card (AML)"
+    description: "Cumulative repayments exceed prior month spend by INR 100,000+ indicating potential AML mule payoff or refund scheme."
+    fraud_types:
+      - "AML Suspicious Behaviour"
+      - "Mule Activity"
+      - "Refund Abuse"
+    investigation_strategy:
+      primary_signals:
+        - "Payer identity mismatch (payer_name vs customer full_name) in card_silver.card_repayments"
+        - "Payment method (structured CASH deposits under INR 50,000 vs TRANSFER)"
+        - "Support notes requesting excess balance refund or third-party wire"
+      secondary_signals:
+        - "Subsequent legitimate spending activity following large overpayment"
+        - "Monthly cash_repaid and repaid_by_others ratios in card_gold.monthly_card_summary"
+    possible_outcomes:
+      true_positive:
+        verdict: "ESCALATE"
+        evidence:
+          - "Structured CASH deposits just under INR 50,000"
+          - "Unrelated third-party payer names funding repayments"
+          - "Refund or wire-out request on credit balance with minimal spending"
+      false_positive:
+        verdict: "CLEAR"
+        evidence:
+          - "Repayment funded from customer's own verified account with documented rationale and normal subsequent spend"
+    root_cause_explanations:
+      escalate: "Excess repayments involve structured cash or unrelated third-party payers indicative of mule/AML layering."
+      clear: "Overpayment originated from the cardholder's own verified source with documented justification."
+      verify: "Third-party repayment detected without a refund request; monitor pending spend behavior."
+
+  HIGH_VELOCITY_CARD_USAGE:
+    rule_id: "HIGH_VELOCITY_CARD_USAGE"
+    rule_name: "HIGH_VELOCITY_CARD_USAGE"
+    display_name: "High Velocity Card Usage"
+    description: "Customer performs more than N transactions within X minutes."
+    fraud_types:
+      - "Card Testing"
+      - "Velocity Fraud"
+      - "Account Takeover"
+      - "Device Sharing Fraud"
+    investigation_strategy:
+      primary_signals:
+        - "Velocity increase across short intervals"
+        - "Device and channel behaviour (ONLINE bursts vs IN_STORE)"
+        - "Merchant overlap and repeated declined attempts"
+      secondary_signals:
+        - "Historical customer behaviour and baseline daily spend"
+        - "Geolocation anomalies across txn_city"
+    possible_outcomes:
+      true_positive:
+        verdict: "ESCALATE"
+        evidence:
+          - "Transaction spike with multiple rapid declines or small test charges"
+          - "New device or recent security event"
+          - "High-risk geography or unfamiliar merchant"
+      false_positive:
+        verdict: "CLEAR"
+        evidence:
+          - "Salary day spending pattern"
+          - "Seasonal shopping activity"
+          - "Recurring merchant pattern"
+    root_cause_explanations:
+      escalate: "High-frequency burst coincides with decline probes, unfamiliar geography, or security changes."
+      clear: "Elevated frequency reflects predictable salary-day, seasonal, or recurring merchant behavior."
+      verify: "Moderate transaction burst lacks clear security compromise or recurring justification."

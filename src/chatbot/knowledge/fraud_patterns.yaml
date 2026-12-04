@@ -1,0 +1,318 @@
+version: "1.0"
+fraud_patterns:
+  - id: "ACCOUNT_TAKEOVER"
+    name: "Account Takeover"
+    aliases: ["ato", "account compromise", "credential theft"]
+    mapped_rules: ["R1", "R2", "R3", "HIGH_VELOCITY_CARD_USAGE"]
+    description: "Unauthorized actor gains control of a legitimate cardholder account via credential compromise, SIM swap, or phishing and initiates anomalous spend or profile changes."
+    common_indicators:
+      - "Recent PHONE_CHANGE, EMAIL_CHANGE, ADDRESS_CHANGE, or PASSWORD_RESET before spend spike"
+      - "Sudden high-value purchases at new merchants or electronics/gift card categories"
+      - "Transactions occurring in unfamiliar cities or late-night hours"
+      - "Rapid channel shift from IN_STORE to ONLINE"
+    investigation_checklist:
+      - "Were phone, email, address, or password reset events recorded within 48-72 hours prior to the anomalous transactions?"
+      - "Did transaction cities diverge from the customer's baseline cities_used?"
+      - "Are there support call logs reporting lost/stolen card or unauthorized access?"
+      - "Do merchants match the customer's historical categories_used?"
+    evidence_collection_strategy:
+      - "Inspect card_silver.account_events for recent security modifications."
+      - "Compare card_silver.card_transactions against card_gold.customer_profile baseline cities and categories."
+      - "Review card_silver.notes for customer contact or lost-card reports."
+    sql_investigation_patterns:
+      - |
+        SELECT event_id, event_type, event_time
+        FROM `card_silver.account_events`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY event_time DESC
+        LIMIT 50
+      - |
+        SELECT t.txn_id, t.amount, t.channel, t.txn_city, t.txn_timestamp, t.status, m.merchant_name, m.category
+        FROM `card_silver.card_transactions` t
+        LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id
+        WHERE t.customer_id = '{customer_id}'
+        ORDER BY t.txn_timestamp DESC
+        LIMIT 50
+
+  - id: "CARD_TESTING"
+    name: "Card Testing"
+    aliases: ["bin attack", "card enumeration", "micro-transaction testing"]
+    mapped_rules: ["HIGH_VELOCITY_CARD_USAGE", "R1"]
+    description: "Fraudsters validate stolen card credentials using rapid sequences of small or declined authorizations before attempting high-value purchases."
+    common_indicators:
+      - "Multiple DECLINED authorizations followed by an APPROVED transaction"
+      - "Small transaction amounts in rapid succession"
+      - "Multiple cards or repeated online merchant attempts in short windows"
+      - "High transaction velocity outside normal customer cadence"
+    investigation_checklist:
+      - "Has the customer experienced multiple DECLINED transactions in a short window?"
+      - "Are there small-amount probe transactions preceding a larger purchase?"
+      - "Were multiple cards associated with the customer or same online merchant involved?"
+      - "Was the channel exclusively ONLINE?"
+    evidence_collection_strategy:
+      - "Inspect authorization status distribution (APPROVED vs DECLINED) in card_silver.card_transactions."
+      - "Check card_silver.cards for card status and multiple active/reissued cards."
+      - "Evaluate time gaps and amounts across consecutive transactions."
+    sql_investigation_patterns:
+      - |
+        SELECT txn_id, amount, status, channel, merchant_id, txn_timestamp
+        FROM `card_silver.card_transactions`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY txn_timestamp DESC
+        LIMIT 100
+
+  - id: "FRIENDLY_FRAUD"
+    name: "Friendly Fraud"
+    aliases: ["first party chargeback abuse", "dispute abuse"]
+    mapped_rules: ["R3"]
+    description: "Cardholder makes legitimate purchases and subsequently files false 'NOT_ME' or 'NOT_RECEIVED' disputes to retain goods and recover funds."
+    common_indicators:
+      - "Repeated disputes at merchants the customer has frequented previously"
+      - "In-store chip/PIN transactions later disputed as unauthorized"
+      - "Prior disputes marked REJECTED"
+      - "Continued normal spending at the same merchant after filing a dispute"
+    investigation_checklist:
+      - "Has the customer shopped at the disputed merchant before?"
+      - "Were prior disputes rejected as invalid?"
+      - "Was the card used in-store on the same day or was no account takeover/lost card reported?"
+      - "Do support notes indicate contradictory customer statements?"
+    evidence_collection_strategy:
+      - "Query card_silver.disputes for prior dispute volume, reasons, and REJECTED history."
+      - "Cross-reference disputed txn_id against card_silver.card_transactions and merchant history."
+      - "Inspect card_silver.account_events and card_silver.notes for lost/stolen reports."
+    sql_investigation_patterns:
+      - |
+        SELECT d.dispute_id, d.txn_id, d.dispute_date, d.reason, d.status, t.merchant_id, t.amount, t.channel
+        FROM `card_silver.disputes` d
+        LEFT JOIN `card_silver.card_transactions` t ON d.txn_id = t.txn_id
+        WHERE d.customer_id = '{customer_id}'
+        ORDER BY d.dispute_date DESC
+        LIMIT 50
+
+  - id: "SYNTHETIC_IDENTITY_FRAUD"
+    name: "Synthetic Identity Fraud"
+    aliases: ["synthetic id", "fabricated identity"]
+    mapped_rules: ["R1", "R4"]
+    description: "Combination of real and fabricated PII attributes used to establish credit lines, build brief history, and bust out."
+    common_indicators:
+      - "Disproportionately high credit limit or spend relative to stated monthly_income"
+      - "Recent customer_since tenure paired with sudden credit limit utilization spike"
+      - "Mismatched contact/address attributes or multiple third-party repayments"
+    investigation_checklist:
+      - "How long has the customer account been active (customer_since)?"
+      - "Does spend or repayment volume sharply exceed declared monthly_income?"
+      - "Are repayments funded by unrelated payer names?"
+    evidence_collection_strategy:
+      - "Inspect card_silver.customers tenure, monthly_income, and credit_limit."
+      - "Compare monthly_card_summary totals against income and repayment sources."
+    sql_investigation_patterns:
+      - |
+        SELECT customer_id, full_name, occupation, monthly_income, credit_limit, customer_since
+        FROM `card_silver.customers`
+        WHERE customer_id = '{customer_id}'
+        LIMIT 1
+
+  - id: "DEVICE_SHARING_FRAUD"
+    name: "Device Sharing Fraud"
+    aliases: ["shared device ring", "multi-account device"]
+    mapped_rules: ["R2", "HIGH_VELOCITY_CARD_USAGE"]
+    description: "Multiple seemingly unrelated accounts or transactions exhibit coordinated velocity, shared compromise points, or overlapping security events."
+    common_indicators:
+      - "Multiple cards compromised after visiting the same merchant (common point of compromise)"
+      - "Rapid cross-city or synchronized online purchase patterns"
+      - "Correlated account security changes across accounts"
+    investigation_checklist:
+      - "Did earlier visited merchants exhibit elevated cards_later_defrauded?"
+      - "Are multiple accounts exhibiting overlapping timestamps or merchants?"
+    evidence_collection_strategy:
+      - "Check card_gold.merchant_fraud_links for merchants visited by the customer."
+      - "Review card_silver.card_transactions and card_silver.account_events timelines."
+    sql_investigation_patterns:
+      - |
+        SELECT mfl.merchant_id, mfl.merchant_name, mfl.city, mfl.cards_used, mfl.cards_later_defrauded
+        FROM `card_gold.merchant_fraud_links` mfl
+        JOIN `card_silver.card_transactions` t ON mfl.merchant_id = t.merchant_id
+        WHERE t.customer_id = '{customer_id}' AND mfl.cards_later_defrauded > 0
+        LIMIT 25
+
+  - id: "PROMO_ABUSE"
+    name: "Promo Abuse"
+    aliases: ["coupon abuse", "reward gaming"]
+    mapped_rules: ["R1", "HIGH_VELOCITY_CARD_USAGE"]
+    description: "Exploitation of promotional discounts, cashback offers, or referral incentives through repetitive or structured low-margin transactions."
+    common_indicators:
+      - "Repeated identical-amount transactions at the same merchant category"
+      - "Burst of small/threshold-aligned purchases during promo windows"
+    investigation_checklist:
+      - "Are transaction amounts clustered right at promotional thresholds?"
+      - "Are there high-frequency repeat purchases at a single merchant?"
+    evidence_collection_strategy:
+      - "Group card_silver.card_transactions by merchant_id and amount for the customer."
+    sql_investigation_patterns:
+      - |
+        SELECT merchant_id, amount, COUNT(*) AS txn_count, MIN(txn_timestamp) AS first_seen, MAX(txn_timestamp) AS last_seen
+        FROM `card_silver.card_transactions`
+        WHERE customer_id = '{customer_id}'
+        GROUP BY merchant_id, amount
+        ORDER BY txn_count DESC
+        LIMIT 25
+
+  - id: "MULE_ACTIVITY"
+    name: "Mule Activity"
+    aliases: ["money mule", "pass-through account", "third party repayment"]
+    mapped_rules: ["R4"]
+    description: "Account used to receive, layer, or launder illicit funds via structured cash deposits or third-party card overpayments."
+    common_indicators:
+      - "Repayments funded by third-party payer_name values not matching the cardholder"
+      - "Structured CASH deposits just below reporting thresholds (e.g. INR 50,000)"
+      - "Significant card overpayment followed by refund/wire requests"
+    investigation_checklist:
+      - "Do payer_name entries on repayments match the cardholder's full_name?"
+      - "What proportion of repayments are CASH vs TRANSFER?"
+      - "Are there support notes requesting balance refunds or third-party transfers?"
+    evidence_collection_strategy:
+      - "Inspect card_silver.card_repayments for payer_name, method, and amount structuring."
+      - "Review card_gold.monthly_card_summary for repaid_by_others and cash_repaid."
+      - "Check card_silver.notes for refund or payout requests."
+    sql_investigation_patterns:
+      - |
+        SELECT repayment_id, paid_at, amount, method, payer_name
+        FROM `card_silver.card_repayments`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY paid_at DESC
+        LIMIT 50
+
+  - id: "VELOCITY_FRAUD"
+    name: "Velocity Fraud"
+    aliases: ["high velocity", "burst spending", "impossible travel"]
+    mapped_rules: ["R1", "R2", "HIGH_VELOCITY_CARD_USAGE"]
+    description: "Unusually rapid transaction frequency or impossible geographic transitions within compressed time windows."
+    common_indicators:
+      - "Multiple in-store swipes in different cities within short windows (R2)"
+      - "Single-day spend exceeding 3x historical daily average (R1)"
+      - "Burst of authorizations in minutes"
+    investigation_checklist:
+      - "Are there travel bookings (airline, rail, hotel) or active travel notices?"
+      - "Were any visited merchants flagged in merchant_fraud_links (card skimming CPP)?"
+      - "Is the spike concentrated in a single day or specific merchant category?"
+    evidence_collection_strategy:
+      - "Inspect chronological card_silver.card_transactions with city and channel."
+      - "Check card_silver.notes for travel notifications and card_gold.merchant_fraud_links for skimming links."
+    sql_investigation_patterns:
+      - |
+        SELECT t.txn_id, t.txn_timestamp, t.txn_city, t.channel, t.amount, t.status, m.merchant_name, m.category
+        FROM `card_silver.card_transactions` t
+        LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id
+        WHERE t.customer_id = '{customer_id}'
+        ORDER BY t.txn_timestamp DESC
+        LIMIT 50
+
+  - id: "FIRST_PARTY_FRAUD"
+    name: "First Party Fraud"
+    aliases: ["bust out", "sleeper fraud"]
+    mapped_rules: ["R1", "R3"]
+    description: "Intentional credit card abuse by the actual cardholder, including bust-out spending spikes or false non-fraud claims."
+    common_indicators:
+      - "Sudden credit limit exhaustion with no intention to repay"
+      - "High-value luxury/electronics/jewelry purchases followed by disputes"
+      - "No preceding security events or lost-card reports"
+    investigation_checklist:
+      - "Is the customer utilizing nearly 100% of credit_limit?"
+      - "Were repayments missed or disputes filed on in-person purchases?"
+    evidence_collection_strategy:
+      - "Compare card_gold.monthly_card_summary spend vs repayments against credit_limit."
+      - "Check card_silver.disputes and card_silver.account_events."
+    sql_investigation_patterns:
+      - |
+        SELECT summary_month, month, total_spend, total_repaid, cash_repaid, repaid_by_others
+        FROM `card_gold.monthly_card_summary`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY summary_month DESC
+        LIMIT 12
+
+  - id: "MERCHANT_COLLUSION"
+    name: "Merchant Collusion"
+    aliases: ["merchant laundering", "collusive merchant"]
+    mapped_rules: ["R1", "R2", "R4"]
+    description: "Collusive activity involving high-risk or compromised merchants facilitating cash-out, fake sales, or card skimming."
+    common_indicators:
+      - "High spend concentrated at HIGH_RISK merchants"
+      - "Elevated cards_later_defrauded count in merchant_fraud_links"
+      - "Repeated round-number transactions at a newly onboarded merchant"
+    investigation_checklist:
+      - "Is the merchant classified as HIGH_RISK or recently onboarded?"
+      - "Does card_gold.merchant_fraud_links show cards_later_defrauded > 0?"
+    evidence_collection_strategy:
+      - "Join card_silver.card_transactions with card_silver.merchants and card_gold.merchant_fraud_links."
+    sql_investigation_patterns:
+      - |
+        SELECT m.merchant_id, m.merchant_name, m.merchant_type, m.category, m.onboarded_date, COALESCE(mfl.cards_later_defrauded, 0) AS cards_later_defrauded
+        FROM `card_silver.merchants` m
+        LEFT JOIN `card_gold.merchant_fraud_links` mfl ON m.merchant_id = mfl.merchant_id
+        WHERE m.merchant_id IN (SELECT DISTINCT merchant_id FROM `card_silver.card_transactions` WHERE customer_id = '{customer_id}')
+        LIMIT 25
+
+  - id: "REFUND_ABUSE"
+    name: "Refund Abuse"
+    aliases: ["credit balance refund", "excess overpayment refund"]
+    mapped_rules: ["R4", "R3"]
+    description: "Overpaying credit card balances or exploiting merchant/issuer refund workflows to extract clean funds."
+    common_indicators:
+      - "Repayments significantly exceeding billed spend"
+      - "Customer notes requesting refund or wire transfer of credit balance to third parties"
+    investigation_checklist:
+      - "Do repayments exceed prior month spend by threshold?"
+      - "Are there support notes asking for credit balance refunds?"
+    evidence_collection_strategy:
+      - "Inspect card_silver.notes for refund requests and card_silver.card_repayments for excess inflows."
+    sql_investigation_patterns:
+      - |
+        SELECT note_id, note_date, note_type, note_text
+        FROM `card_silver.notes`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY note_date DESC
+        LIMIT 25
+
+  - id: "BONUS_ABUSE"
+    name: "Bonus Abuse"
+    aliases: ["points farming", "cashback cycling"]
+    mapped_rules: ["R1", "R4"]
+    description: "Manufactured spending and rapid paydown cycles designed to farm card rewards, sign-up bonuses, or cashback."
+    common_indicators:
+      - "High spend paired with immediate full or excess repayment"
+      - "Concentrated spend in high-reward categories or quasi-cash merchants"
+    investigation_checklist:
+      - "Is there cyclical spend followed immediately by large repayments?"
+    evidence_collection_strategy:
+      - "Review monthly_card_summary spend vs total_repaid ratio."
+    sql_investigation_patterns:
+      - |
+        SELECT month, total_spend, total_repaid
+        FROM `card_gold.monthly_card_summary`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY summary_month DESC
+        LIMIT 6
+
+  - id: "AML_SUSPICIOUS_BEHAVIOUR"
+    name: "AML Suspicious Behaviour"
+    aliases: ["aml", "anti money laundering", "structuring", "smurfing"]
+    mapped_rules: ["R4"]
+    description: "Suspicious cash structuring, third-party repayments, or credit-balance layering indicative of money laundering."
+    common_indicators:
+      - "Structured CASH deposits just under INR 50,000"
+      - "Third-party repayments (repaid_by_others > 0)"
+      - "Excess overpayment with little or no subsequent card spending"
+      - "Requests to wire or refund excess card balance"
+    investigation_checklist:
+      - "Who funded the repayments (payer_name vs customer full_name)?"
+      - "Are CASH repayments split into sub-threshold installments?"
+      - "Did legitimate purchases follow the overpayment?"
+    evidence_collection_strategy:
+      - "Inspect card_silver.card_repayments, card_gold.monthly_card_summary, and card_silver.notes."
+    sql_investigation_patterns:
+      - |
+        SELECT repayment_id, paid_at, amount, method, payer_name
+        FROM `card_silver.card_repayments`
+        WHERE customer_id = '{customer_id}'
+        ORDER BY paid_at DESC
+        LIMIT 50
