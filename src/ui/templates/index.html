@@ -1227,16 +1227,6 @@
       color: var(--muted);
     }
     .chat-meta-tag { display: inline-flex; align-items: center; gap: 4px; }
-    .chat-role-select {
-      background: rgba(255,255,255,0.12);
-      border: 1px solid rgba(255,255,255,0.22);
-      border-radius: 6px;
-      color: #e2e8f0;
-      font-size: 11px;
-      padding: 2px 6px;
-      margin-right: 4px;
-    }
-    .chat-role-select option { color: #0f172a; background: #ffffff; }
     .chat-investigation-card {
       border: 1px solid var(--border);
       border-radius: var(--radius-sm);
@@ -1913,12 +1903,6 @@
         </div>
       </div>
       <div class="floating-chat-controls">
-        <select id="copilot-role-select" class="chat-role-select" title="Active RBAC Role" aria-label="Active RBAC Role">
-          <option value="analyst" selected>Analyst</option>
-          <option value="senior_analyst">Senior Analyst</option>
-          <option value="admin">Admin</option>
-          <option value="viewer">Viewer</option>
-        </select>
         <button id="chat-clear-btn" class="chat-ctrl-btn" type="button" title="Clear conversation history" aria-label="Clear conversation history">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -2998,7 +2982,6 @@
       const inputField = $("chat-input");
       const historyForRequest = chatHistory.slice(-10);
       const uiContext = buildActiveUIContext();
-      const userRole = $("copilot-role-select") ? $("copilot-role-select").value : "analyst";
 
       const userBubble = element("div", q, "chat-msg chat-msg-user");
       stream.append(userBubble);
@@ -3016,13 +2999,12 @@
       try {
         const resp = await fetch("/api/copilot/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-User-Role": userRole },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             question: q,
             session_id: "workbench_ui",
             conversation_history: historyForRequest,
             ui_context: uiContext,
-            user_role: userRole,
             include_sql: true,
             max_rows: 50
           })

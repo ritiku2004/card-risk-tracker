@@ -75,7 +75,6 @@ tables:
     primary_keys: ["customer_id"]
     partition_keys: []
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["customer", "customers", "client", "cardholder", "user", "account holder", "kyc"]
     common_joins:
       - "card_silver.card_transactions.customer_id = card_silver.customers.customer_id"
@@ -118,7 +117,6 @@ tables:
     primary_keys: ["txn_id"]
     partition_keys: ["txn_timestamp"]
     clustering_keys: ["customer_id", "merchant_id"]
-    sensitivity: "internal"
     business_synonyms: ["transaction", "transactions", "purchase", "purchases", "spend", "swipes", "sales", "revenue", "velocity", "device", "devices"]
     common_joins:
       - "card_silver.card_transactions.customer_id = card_silver.customers.customer_id"
@@ -161,7 +159,6 @@ tables:
     primary_keys: ["merchant_id"]
     partition_keys: []
     clustering_keys: ["merchant_id"]
-    sensitivity: "internal"
     business_synonyms: ["merchant", "merchants", "vendor", "store", "retailer", "shop"]
     common_joins:
       - "card_silver.card_transactions.merchant_id = card_silver.merchants.merchant_id"
@@ -201,7 +198,6 @@ tables:
     primary_keys: ["repayment_id"]
     partition_keys: ["paid_at"]
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["repayment", "repayments", "payment", "payments", "paying back", "bill payment", "overpayment", "mule"]
     common_joins:
       - "card_silver.card_repayments.customer_id = card_silver.customers.customer_id"
@@ -242,7 +238,6 @@ tables:
     primary_keys: ["dispute_id"]
     partition_keys: ["dispute_date"]
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["dispute", "disputes", "chargeback", "complaint", "fraud claim", "churn", "friendly fraud"]
     common_joins:
       - "card_silver.disputes.customer_id = card_silver.customers.customer_id"
@@ -284,7 +279,6 @@ tables:
     primary_keys: ["event_id"]
     partition_keys: ["event_time"]
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["security event", "events", "phone change", "email update", "password reset", "account change", "account takeover", "ato", "device"]
     common_joins:
       - "card_silver.account_events.customer_id = card_silver.customers.customer_id"
@@ -319,7 +313,6 @@ tables:
     primary_keys: ["note_id"]
     partition_keys: ["note_date"]
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["note", "notes", "call log", "support", "agent note", "customer service", "support notes", "travel notice"]
     common_joins:
       - "card_silver.notes.customer_id = card_silver.customers.customer_id"
@@ -361,7 +354,6 @@ tables:
     primary_keys: ["card_id"]
     partition_keys: []
     clustering_keys: ["customer_id"]
-    sensitivity: "pii_masked"
     business_synonyms: ["card", "cards", "card status", "issued card", "card expiry"]
     common_joins:
       - "card_silver.cards.customer_id = card_silver.customers.customer_id"
@@ -396,7 +388,6 @@ tables:
     primary_keys: ["customer_id"]
     partition_keys: []
     clustering_keys: ["customer_id"]
-    sensitivity: "restricted_pii"
     business_synonyms: ["contact", "phone", "email", "address", "pincode", "date of birth", "pan"]
     common_joins:
       - "card_silver.customer_contact.customer_id = card_silver.customers.customer_id"
@@ -436,7 +427,6 @@ tables:
     primary_keys: ["customer_id"]
     partition_keys: []
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["profile", "customer profile", "baseline", "spending habits", "customer 360"]
     common_joins:
       - "card_gold.customer_profile.customer_id = card_silver.customers.customer_id"
@@ -470,7 +460,6 @@ tables:
     primary_keys: ["customer_id", "summary_month"]
     partition_keys: ["summary_month"]
     clustering_keys: ["customer_id"]
-    sensitivity: "internal"
     business_synonyms: ["monthly summary", "revenue this month", "monthly spend", "total repaid", "cash repaid", "repaid by others"]
     common_joins:
       - "card_gold.monthly_card_summary.customer_id = card_silver.customers.customer_id"
@@ -509,7 +498,6 @@ tables:
     primary_keys: ["alert_id"]
     partition_keys: ["alert_date"]
     clustering_keys: ["customer_id", "rule_id"]
-    sensitivity: "internal"
     business_synonyms: ["alert", "alerts", "fraud alert", "rule violation", "policy", "policies", "aml alert", "case"]
     common_joins:
       - "card_gold.alerts.customer_id = card_silver.customers.customer_id"
@@ -552,7 +540,6 @@ tables:
     primary_keys: ["merchant_id"]
     partition_keys: []
     clustering_keys: ["merchant_id"]
-    sensitivity: "internal"
     business_synonyms: ["merchant fraud", "compromised merchant", "cpp", "compromise point", "merchant risk"]
     common_joins:
       - "card_gold.merchant_fraud_links.merchant_id = card_silver.merchants.merchant_id"
@@ -592,7 +579,6 @@ tables:
     primary_keys: ["run_id"]
     partition_keys: ["run_time"]
     clustering_keys: ["alert_id"]
-    sensitivity: "internal"
     business_synonyms: ["agent run", "investigation", "investigations", "investigation run", "case dossier", "recommendation", "verdict"]
     common_joins:
       - "card_gold.agent_runs.alert_id = card_gold.alerts.alert_id"

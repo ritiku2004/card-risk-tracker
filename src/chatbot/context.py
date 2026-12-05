@@ -1,29 +1,113 @@
 """
-src/chatbot/context/engine.py
-Centralized Context Engine that automatically enriches Copilot interactions with
-Alert, Customer, Transaction, and Historical Investigation context from UI state
-and read-only data queries while enforcing PII masking.
+src/chatbot/context.py
+Centralized Context Engine that automatically resolves Alert, Customer, Transaction,
+and Historical Investigation context from UI page state and BigQuery data.
 """
 
 import json
 import logging
 import re
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
 
-from src.chatbot.guardrails import GuardrailsManager
+from src.chatbot.guardrails import PIIMasker
 from src.chatbot.knowledge import get_rule_intelligence_repository
-from .models import (
-    AlertContext,
-    CustomerContext,
-    InvestigationContext,
-    SharedInvestigationContext,
-    TransactionContext,
-    UIContextInput,
-)
 
 logger = logging.getLogger("card_risk.chatbot.context")
 
 QueryRunnerFn = Callable[[str], List[Dict[str, Any]]]
+
+PageType = Literal[
+    "standalone",
+    "alert_details",
+    "investigation",
+    "customer_profile",
+    "transaction_timeline",
+    "case_management",
+]
+
+
+class UIContextInput(BaseModel):
+    page_type: PageType = "standalone"
+    alert_id: Optional[str] = None
+    customer_id: Optional[str] = None
+    merchant_id: Optional[str] = None
+    txn_id: Optional[str] = None
+    case_id: Optional[str] = None
+    rule_id: Optional[str] = None
+    inline_context: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AlertContext(BaseModel):
+    alert_id: Optional[str] = None
+    alert_type: Optional[str] = None
+    rule_id: Optional[str] = None
+    rule_name: Optional[str] = None
+    alert_timestamp: Optional[str] = None
+    observed_value: Optional[float] = None
+    threshold_value: Optional[float] = None
+    risk_score: Optional[float] = None
+    current_status: Optional[str] = None
+    triggering_ids: List[str] = Field(default_factory=list)
+
+
+class CustomerContext(BaseModel):
+    customer_id: Optional[str] = None
+    customer_profile: Dict[str, Any] = Field(default_factory=dict)
+    kyc_info: Dict[str, Any] = Field(default_factory=dict)
+    historical_risk_rating: Optional[str] = None
+
+
+class TransactionContext(BaseModel):
+    related_transactions: List[Dict[str, Any]] = Field(default_factory=list)
+    merchant_info: List[Dict[str, Any]] = Field(default_factory=list)
+    devices: List[Dict[str, Any]] = Field(default_factory=list)
+    geolocation: List[str] = Field(default_factory=list)
+
+
+class InvestigationContext(BaseModel):
+    previous_analyst_notes: List[Dict[str, Any]] = Field(default_factory=list)
+    previous_alerts: List[Dict[str, Any]] = Field(default_factory=list)
+    resolved_fraud_cases: List[Dict[str, Any]] = Field(default_factory=list)
+    escalations: List[Dict[str, Any]] = Field(default_factory=list)
+    latest_agent_output: Optional[Dict[str, Any]] = None
+
+
+class SharedInvestigationContext(BaseModel):
+    mode: Literal["standalone", "context_aware"] = "standalone"
+    page_type: PageType = "standalone"
+    alert: AlertContext = Field(default_factory=AlertContext)
+    customer: CustomerContext = Field(default_factory=CustomerContext)
+    transactions: TransactionContext = Field(default_factory=TransactionContext)
+    investigation: InvestigationContext = Field(default_factory=InvestigationContext)
+    existing_risk_signals: List[str] = Field(default_factory=list)
+    context_sources: List[str] = Field(default_factory=list)
+
+    def to_prompt_summary(self) -> str:
+        if self.mode == "standalone" and not self.alert.alert_id and not self.customer.customer_id:
+            return "Mode: STANDALONE (no active page entity selected)."
+
+        lines = [f"Mode: CONTEXT_AWARE (Page: {self.page_type})"]
+        if self.alert.alert_id:
+            lines.append(
+                f"Alert: {self.alert.alert_id} | Rule: {self.alert.rule_id or 'N/A'} "
+                f"({self.alert.rule_name or 'N/A'}) | Status: {self.alert.current_status or 'N/A'} "
+                f"| Observed={self.alert.observed_value} vs Threshold={self.alert.threshold_value}"
+            )
+        if self.customer.customer_id:
+            prof = self.customer.customer_profile
+            lines.append(
+                f"Customer: {self.customer.customer_id} | Name={prof.get('full_name', 'N/A')} "
+                f"| City={prof.get('home_city', 'N/A')} | CreditLimit={prof.get('credit_limit', 'N/A')} "
+                f"| HistoricalRisk={self.customer.historical_risk_rating or 'UNKNOWN'}"
+            )
+        if self.transactions.related_transactions:
+            lines.append(f"Related Transactions: {len(self.transactions.related_transactions)}")
+        if self.transactions.geolocation:
+            lines.append(f"Observed Cities: {', '.join(self.transactions.geolocation)}")
+        if self.existing_risk_signals:
+            lines.append(f"Existing Risk Signals: {'; '.join(self.existing_risk_signals[:6])}")
+        return "\n".join(lines)
 
 
 def _safe_id(val: Optional[str]) -> Optional[str]:
@@ -34,23 +118,11 @@ def _safe_id(val: Optional[str]) -> Optional[str]:
 
 
 class ContextEngine:
-    """
-    Centralized Context Engine.
-    Builds SharedInvestigationContext from UI page context and read-only data lookups,
-    decoupled from internal fraud investigation agent implementations.
-    """
+    """Builds SharedInvestigationContext automatically from UI context and warehouse lookups."""
 
-    def __init__(
-        self,
-        query_runner: Optional[QueryRunnerFn] = None,
-        guardrails: Optional[GuardrailsManager] = None,
-    ):
+    def __init__(self, query_runner: Optional[QueryRunnerFn] = None):
         self._query_runner = query_runner
-        self.guardrails = guardrails or GuardrailsManager()
         self.rule_repo = get_rule_intelligence_repository()
-
-    def set_query_runner(self, query_runner: QueryRunnerFn) -> None:
-        self._query_runner = query_runner
 
     def _run_safe(self, sql: str) -> List[Dict[str, Any]]:
         if not self._query_runner:
@@ -58,7 +130,7 @@ class ContextEngine:
         try:
             return self._query_runner(sql) or []
         except Exception as e:
-            logger.debug(f"Context lookup skipped/failed: {e}")
+            logger.debug(f"Context lookup skipped: {e}")
             return []
 
     def build_context(
@@ -73,7 +145,6 @@ class ContextEngine:
         customer_id = _safe_id(ctx_input.customer_id or inline.get("customer_id"))
         merchant_id = _safe_id(ctx_input.merchant_id or inline.get("merchant_id"))
 
-        # Extract IDs mentioned explicitly in the question if not provided by UI
         if not alert_id:
             m = re.search(r"\b(ALT[-_][A-Za-z0-9\-_]+)\b", question, re.IGNORECASE)
             if m:
@@ -89,52 +160,34 @@ class ContextEngine:
             page_type=ctx_input.page_type,
         )
 
-        # 1. Alert Context
         if alert_id or inline.get("rule_id"):
             shared.alert = self._load_alert_context(alert_id, inline, shared.context_sources)
             if not customer_id and inline.get("customer_id"):
                 customer_id = _safe_id(inline.get("customer_id"))
             if not customer_id and shared.alert.alert_id:
-                # Try resolving customer_id from alert lookup
                 rows = self._run_safe(
                     f"SELECT customer_id FROM `card_gold.alerts` WHERE alert_id = '{shared.alert.alert_id}' LIMIT 1"
                 )
                 if rows and rows[0].get("customer_id"):
                     customer_id = _safe_id(str(rows[0]["customer_id"]))
 
-        # 2. Customer Context
         if customer_id:
             shared.customer = self._load_customer_context(customer_id, inline, shared.context_sources)
 
-        # 3. Transaction, Merchant, Device & Geolocation Context
         if customer_id or merchant_id or shared.alert.triggering_ids:
             shared.transactions = self._load_transaction_context(
-                customer_id=customer_id,
-                merchant_id=merchant_id,
-                triggering_ids=shared.alert.triggering_ids,
-                inline=inline,
-                sources=shared.context_sources,
+                customer_id, merchant_id, inline, shared.context_sources
             )
 
-        # 4. Investigation History & Existing Agent Outputs
         if alert_id or customer_id or inline.get("latest_run"):
             shared.investigation = self._load_investigation_context(
-                alert_id=alert_id,
-                customer_id=customer_id,
-                inline=inline,
-                sources=shared.context_sources,
+                alert_id, customer_id, inline, shared.context_sources
             )
 
-        # 5. Aggregate Risk Signals
         shared.existing_risk_signals = self._derive_risk_signals(shared)
         return shared
 
-    def _load_alert_context(
-        self,
-        alert_id: Optional[str],
-        inline: Dict[str, Any],
-        sources: List[str],
-    ) -> AlertContext:
+    def _load_alert_context(self, alert_id: Optional[str], inline: Dict[str, Any], sources: List[str]) -> AlertContext:
         alert_row: Dict[str, Any] = {}
         if alert_id and not inline.get("rule_id"):
             rows = self._run_safe(
@@ -150,21 +203,16 @@ class ContextEngine:
         rule_id = merged.get("rule_id")
         rule_intel = self.rule_repo.get_rule(rule_id) if rule_id else None
         raw_trig = merged.get("triggering_ids") or []
-        if isinstance(raw_trig, str):
-            trig_list = [x.strip() for x in raw_trig.split(",") if x.strip()]
-        elif isinstance(raw_trig, list):
-            trig_list = [str(x).strip() for x in raw_trig if str(x).strip()]
-        else:
-            trig_list = []
-
+        trig_list = (
+            [x.strip() for x in raw_trig.split(",") if x.strip()]
+            if isinstance(raw_trig, str)
+            else [str(x).strip() for x in raw_trig if str(x).strip()]
+        )
         obs = merged.get("observed_value")
         thr = merged.get("threshold_value")
         risk_score = merged.get("risk_score")
         if risk_score is None and isinstance(obs, (int, float)) and isinstance(thr, (int, float)) and thr > 0:
             risk_score = round(min(100.0, (float(obs) / float(thr)) * 50.0), 1)
-
-        if inline and not alert_row:
-            sources.append("ui_inline_context")
 
         return AlertContext(
             alert_id=alert_id or merged.get("alert_id"),
@@ -179,12 +227,7 @@ class ContextEngine:
             triggering_ids=trig_list,
         )
 
-    def _load_customer_context(
-        self,
-        customer_id: str,
-        inline: Dict[str, Any],
-        sources: List[str],
-    ) -> CustomerContext:
+    def _load_customer_context(self, customer_id: str, inline: Dict[str, Any], sources: List[str]) -> CustomerContext:
         cust_rows = self._run_safe(
             f"SELECT customer_id, full_name, home_city, occupation, monthly_income, credit_limit, "
             f"CAST(customer_since AS STRING) AS customer_since "
@@ -209,14 +252,10 @@ class ContextEngine:
         if isinstance(inline.get("customer_profile"), dict):
             profile.update(inline["customer_profile"])
 
-        kyc_info: Dict[str, Any] = {}
+        kyc_info = PIIMasker.mask_record(kyc_rows[0]) if kyc_rows else {}
         if kyc_rows:
-            kyc_info = self.guardrails.mask_record(kyc_rows[0])
             sources.append("card_silver.customer_contact")
 
-        profile = self.guardrails.mask_record(profile)
-
-        # Derive historical risk rating from disputes/prior alerts if present
         risk_rating = inline.get("historical_risk_rating")
         if not risk_rating:
             dispute_rows = self._run_safe(
@@ -227,7 +266,7 @@ class ContextEngine:
 
         return CustomerContext(
             customer_id=customer_id,
-            customer_profile=profile,
+            customer_profile=PIIMasker.mask_record(profile),
             kyc_info=kyc_info,
             historical_risk_rating=risk_rating,
         )
@@ -236,14 +275,12 @@ class ContextEngine:
         self,
         customer_id: Optional[str],
         merchant_id: Optional[str],
-        triggering_ids: List[str],
         inline: Dict[str, Any],
         sources: List[str],
     ) -> TransactionContext:
         txns: List[Dict[str, Any]] = []
         merchants: List[Dict[str, Any]] = []
         devices: List[Dict[str, Any]] = []
-        geos: List[str] = []
 
         if customer_id:
             txns = self._run_safe(
@@ -255,7 +292,6 @@ class ContextEngine:
             )
             if txns:
                 sources.append("card_silver.card_transactions")
-
             events = self._run_safe(
                 f"SELECT event_id, event_type, CAST(event_time AS STRING) AS event_time "
                 f"FROM `card_silver.account_events` WHERE customer_id = '{customer_id}' "
@@ -275,8 +311,7 @@ class ContextEngine:
 
         if isinstance(inline.get("transactions"), list) and not txns:
             txns = inline["transactions"]
-
-        txns = self.guardrails.mask_rows(txns)
+        txns = PIIMasker.mask_rows(txns)
 
         seen_merch: Dict[str, Dict[str, Any]] = {}
         seen_geos = set()
@@ -289,19 +324,14 @@ class ContextEngine:
                     "category": t.get("category"),
                     "merchant_type": t.get("merchant_type"),
                 }
-            city = t.get("txn_city")
-            if city:
-                seen_geos.add(str(city))
-
-        if seen_merch and not merchants:
-            merchants = list(seen_merch.values())
-        geos = sorted(seen_geos)
+            if t.get("txn_city"):
+                seen_geos.add(str(t["txn_city"]))
 
         return TransactionContext(
             related_transactions=txns,
-            merchant_info=merchants,
+            merchant_info=list(seen_merch.values()) if seen_merch and not merchants else merchants,
             devices=devices,
-            geolocation=geos,
+            geolocation=sorted(seen_geos),
         )
 
     def _load_investigation_context(
@@ -318,12 +348,13 @@ class ContextEngine:
         latest_agent = inline.get("latest_run")
 
         if customer_id:
-            notes = self._run_safe(
-                f"SELECT note_id, CAST(note_date AS STRING) AS note_date, note_type, note_text "
-                f"FROM `card_silver.notes` WHERE customer_id = '{customer_id}' ORDER BY note_date DESC LIMIT 15"
+            notes = PIIMasker.mask_rows(
+                self._run_safe(
+                    f"SELECT note_id, CAST(note_date AS STRING) AS note_date, note_type, note_text "
+                    f"FROM `card_silver.notes` WHERE customer_id = '{customer_id}' ORDER BY note_date DESC LIMIT 15"
+                )
             )
             if notes:
-                notes = self.guardrails.mask_rows(notes)
                 sources.append("card_silver.notes")
 
             prior_alerts = self._run_safe(
@@ -340,8 +371,7 @@ class ContextEngine:
         if alert_id and not latest_agent:
             run_rows = self._run_safe(
                 f"SELECT alert_id, recommendation, confidence, TO_JSON_STRING(output_json) AS output_json_str "
-                f"FROM `card_gold.agent_runs` WHERE alert_id = '{alert_id}' "
-                f"ORDER BY run_time DESC LIMIT 1"
+                f"FROM `card_gold.agent_runs` WHERE alert_id = '{alert_id}' ORDER BY run_time DESC LIMIT 1"
             )
             if run_rows:
                 row = dict(run_rows[0])
@@ -361,7 +391,8 @@ class ContextEngine:
             latest_agent_output=latest_agent,
         )
 
-    def _derive_risk_signals(self, shared: SharedInvestigationContext) -> List[str]:
+    @staticmethod
+    def _derive_risk_signals(shared: SharedInvestigationContext) -> List[str]:
         signals: List[str] = []
         if shared.alert.rule_id:
             signals.append(f"Rule triggered: {shared.alert.rule_id} ({shared.alert.rule_name or 'N/A'})")
@@ -370,9 +401,7 @@ class ContextEngine:
             and shared.alert.threshold_value is not None
             and shared.alert.observed_value >= shared.alert.threshold_value
         ):
-            signals.append(
-                f"Threshold breached: observed {shared.alert.observed_value} >= {shared.alert.threshold_value}"
-            )
+            signals.append(f"Threshold breached: observed {shared.alert.observed_value} >= {shared.alert.threshold_value}")
         if shared.transactions.devices:
             ev_types = [str(d.get("event_type")) for d in shared.transactions.devices if d.get("event_type")]
             if ev_types:
@@ -384,7 +413,6 @@ class ContextEngine:
         if len(declined) >= 2:
             signals.append(f"Multiple declined transactions observed ({len(declined)})")
         if shared.investigation.latest_agent_output:
-            dossier = shared.investigation.latest_agent_output.get("dossier") or {}
-            for rf in dossier.get("red_flags", [])[:3]:
+            for rf in (shared.investigation.latest_agent_output.get("dossier") or {}).get("red_flags", [])[:3]:
                 signals.append(f"Agent red flag: {rf}")
         return list(dict.fromkeys(signals))

@@ -1,14 +1,13 @@
 """
 src/chatbot/knowledge/loader.py
-Centralized YAML-driven knowledge loaders for:
-1. Schema Knowledge Repository (schema_context.yaml) - loaded once at startup, avoiding INFORMATION_SCHEMA queries.
-2. Fraud Knowledge Base (fraud_patterns.yaml) - 13+ fraud typologies with indicators, checklists, and SQL patterns.
-3. Rule Intelligence Repository (rule_intelligence.yaml + rule_config.csv) - rule strategies, outcomes, and narratives.
+YAML-driven knowledge repositories loaded once at startup:
+- SchemaKnowledgeRepository (schema_context.yaml)
+- FraudKnowledgeBase (fraud_patterns.yaml)
+- RuleIntelligenceRepository (rule_intelligence.yaml + config/rule_config.csv)
 """
 
 import csv
 import logging
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -33,7 +32,6 @@ class ColumnSchema(BaseModel):
     is_partition_key: bool = False
     is_clustering_key: bool = False
     pii_type: Optional[str] = None
-    sample_values: Optional[List[str]] = None
 
 
 class TableSchema(BaseModel):
@@ -45,7 +43,6 @@ class TableSchema(BaseModel):
     primary_keys: List[str] = Field(default_factory=list)
     partition_keys: List[str] = Field(default_factory=list)
     clustering_keys: List[str] = Field(default_factory=list)
-    sensitivity: str = "internal"
     business_synonyms: List[str] = Field(default_factory=list)
     common_joins: List[str] = Field(default_factory=list)
     columns: List[ColumnSchema] = Field(default_factory=list)
@@ -85,10 +82,7 @@ class RuleIntelligence(BaseModel):
 
 
 class SchemaKnowledgeRepository:
-    """
-    Loads schema_context.yaml once at startup and serves schema metadata,
-    relationships, and concise prompt context without querying INFORMATION_SCHEMA.
-    """
+    """Loads schema_context.yaml once at startup (avoids querying INFORMATION_SCHEMA)."""
 
     def __init__(self, yaml_path: Optional[Path] = None):
         self.yaml_path = Path(yaml_path) if yaml_path else DEFAULT_SCHEMA_PATH
@@ -118,20 +112,11 @@ class SchemaKnowledgeRepository:
                 primary_keys=tdata.get("primary_keys", []),
                 partition_keys=tdata.get("partition_keys", []),
                 clustering_keys=tdata.get("clustering_keys", []),
-                sensitivity=tdata.get("sensitivity", "internal"),
                 business_synonyms=tdata.get("business_synonyms", []),
                 common_joins=tdata.get("common_joins", []),
                 columns=cols,
             )
 
-        self._build_synonym_index()
-        logger.info(
-            f"Loaded SchemaKnowledgeRepository from {self.yaml_path.name}: "
-            f"{len(self.tables)} tables, {len(self.relationships)} relationships."
-        )
-
-    def _build_synonym_index(self) -> None:
-        self._synonym_index.clear()
         for full_name, table in self.tables.items():
             for syn in table.business_synonyms:
                 key = syn.lower().strip()
@@ -171,56 +156,35 @@ class SchemaKnowledgeRepository:
             }
         return [self.tables[t] for t in sorted(matched) if t in self.tables]
 
-    def get_relationships_for_tables(self, table_names: List[str]) -> List[RelationshipSchema]:
-        name_set = set(table_names)
-        related = []
-        for rel in self.relationships:
-            src_tbl = ".".join(rel.source.split(".")[:2])
-            dst_tbl = ".".join(rel.target.split(".")[:2])
-            if src_tbl in name_set or dst_tbl in name_set:
-                related.append(rel)
-        return related
-
-    def get_schema_prompt_context(
-        self,
-        query_text: Optional[str] = None,
-        allowed_tables: Optional[Set[str]] = None,
-    ) -> str:
+    def get_schema_prompt_context(self, query_text: Optional[str] = None) -> str:
         target_tables = self.find_relevant_tables(query_text) if query_text else list(self.tables.values())
-        if allowed_tables is not None:
-            target_tables = [t for t in target_tables if t.full_table_name in allowed_tables]
+        lines = ["AVAILABLE BIGQUERY TABLES & SCHEMAS (from schema_context.yaml):"]
+        selected_names = {t.full_table_name for t in target_tables}
 
-        lines = ["AVAILABLE BIGQUERY TABLES & SCHEMAS (Loaded from schema_context.yaml):"]
-        selected_names: List[str] = []
         for t in target_tables:
-            selected_names.append(t.full_table_name)
-            lines.append(f"\nTable: `{t.full_table_name}` ({t.business_name}) [Sensitivity: {t.sensitivity}]")
+            lines.append(f"\nTable: `{t.full_table_name}` ({t.business_name})")
             lines.append(f"Description: {t.description}")
             if t.primary_keys:
                 lines.append(f"Primary Keys: {', '.join(t.primary_keys)}")
             if t.partition_keys:
                 lines.append(f"Partition Keys: {', '.join(t.partition_keys)}")
-            if t.clustering_keys:
-                lines.append(f"Clustering Keys: {', '.join(t.clustering_keys)}")
             lines.append("Columns:")
             for c in t.columns:
-                tags: List[str] = []
+                tags = []
                 if c.is_primary_key:
                     tags.append("PK")
                 if c.is_partition_key:
                     tags.append("PARTITION KEY")
                 if c.is_clustering_key:
                     tags.append("CLUSTERING KEY")
-                if c.pii_type:
-                    tags.append(f"PII:{c.pii_type}")
                 tag_str = f" [{', '.join(tags)}]" if tags else ""
                 lines.append(f"  - {c.name} ({c.data_type}): {c.description}{tag_str}")
-            if t.common_joins:
-                lines.append("Common Joins:")
-                for j in t.common_joins:
-                    lines.append(f"  * {j}")
 
-        rels = self.get_relationships_for_tables(selected_names)
+        rels = [
+            r for r in self.relationships
+            if ".".join(r.source.split(".")[:2]) in selected_names
+            or ".".join(r.target.split(".")[:2]) in selected_names
+        ]
         if rels:
             lines.append("\nTable Relationships:")
             for r in rels:
@@ -230,23 +194,17 @@ class SchemaKnowledgeRepository:
 
 
 class FraudKnowledgeBase:
-    """Domain knowledge repository covering fraud typologies, signals, checklists, and SQL patterns."""
+    """Loads fraud typologies, common indicators, checklists, and SQL patterns."""
 
     def __init__(self, yaml_path: Optional[Path] = None):
         self.yaml_path = Path(yaml_path) if yaml_path else DEFAULT_FRAUD_KB_PATH
         self.patterns: Dict[str, FraudPattern] = {}
-        self._load()
-
-    def _load(self) -> None:
-        if not self.yaml_path.exists():
-            logger.warning(f"Fraud patterns YAML not found at {self.yaml_path}")
-            return
-        with open(self.yaml_path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
-        for item in raw.get("fraud_patterns", []):
-            pattern = FraudPattern(**item)
-            self.patterns[pattern.id] = pattern
-        logger.info(f"Loaded FraudKnowledgeBase: {len(self.patterns)} fraud typologies.")
+        if self.yaml_path.exists():
+            with open(self.yaml_path, "r", encoding="utf-8") as f:
+                raw = yaml.safe_load(f) or {}
+            for item in raw.get("fraud_patterns", []):
+                pat = FraudPattern(**item)
+                self.patterns[pat.id] = pat
 
     def list_patterns(self) -> List[FraudPattern]:
         return list(self.patterns.values())
@@ -254,16 +212,14 @@ class FraudKnowledgeBase:
     def get_pattern(self, name_or_id: str) -> Optional[FraudPattern]:
         key = (name_or_id or "").strip().lower()
         for pid, pat in self.patterns.items():
-            if pid.lower() == key or pat.name.lower() == key:
-                return pat
-            if any(alias.lower() == key for alias in pat.aliases):
+            if pid.lower() == key or pat.name.lower() == key or any(a.lower() == key for a in pat.aliases):
                 return pat
         return None
 
     def match_patterns(self, text: str, rule_id: Optional[str] = None) -> List[FraudPattern]:
         q = (text or "").lower()
-        matched: List[FraudPattern] = []
         rule_upper = (rule_id or "").strip().upper()
+        matched: List[FraudPattern] = []
         for pat in self.patterns.values():
             by_rule = bool(rule_upper and any(r.upper() == rule_upper for r in pat.mapped_rules))
             by_text = (
@@ -277,15 +233,13 @@ class FraudKnowledgeBase:
 
 
 class RuleIntelligenceRepository:
-    """Repository of fraud detection rules, investigation strategies, and outcome narratives."""
+    """Loads fraud rule strategies, outcomes, and root-cause narratives."""
 
     def __init__(self, yaml_path: Optional[Path] = None, csv_path: Optional[Path] = None):
         self.yaml_path = Path(yaml_path) if yaml_path else DEFAULT_RULE_INT_PATH
         self.csv_path = Path(csv_path) if csv_path else DEFAULT_RULE_CSV_PATH
         self.rules: Dict[str, RuleIntelligence] = {}
-        self._load()
 
-    def _load(self) -> None:
         if self.yaml_path.exists():
             with open(self.yaml_path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f) or {}
@@ -295,8 +249,7 @@ class RuleIntelligenceRepository:
         if self.csv_path.exists():
             try:
                 with open(self.csv_path, "r", encoding="utf-8") as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
+                    for row in csv.DictReader(f):
                         rid = (row.get("rule_id") or "").strip().upper()
                         if rid in self.rules:
                             self.rules[rid].configured_parameters.append(
@@ -309,13 +262,11 @@ class RuleIntelligenceRepository:
             except Exception as e:
                 logger.warning(f"Failed loading rule_config.csv: {e}")
 
-        logger.info(f"Loaded RuleIntelligenceRepository: {len(self.rules)} rules.")
-
     def get_rule(self, rule_id: str) -> Optional[RuleIntelligence]:
         key = (rule_id or "").strip().upper()
         if key in self.rules:
             return self.rules[key]
-        for rid, rule in self.rules.items():
+        for rule in self.rules.values():
             if rule.rule_name.upper() == key or rule.display_name.upper() == key:
                 return rule
         return None
