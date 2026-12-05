@@ -3058,6 +3058,31 @@
             assistantCard.append(highlightsWrap);
           }
 
+          const renderDataTable = (rows, explicitCols) => {
+            const tableWrap = element("div", null, "chat-table-container");
+            const tbl = element("table", null, "chat-table");
+            const thead = element("thead");
+            const trHead = element("tr");
+            const cols = explicitCols && explicitCols.length ? explicitCols : Object.keys(rows[0]);
+            cols.forEach(col => trHead.append(element("th", col)));
+            thead.append(trHead);
+            tbl.append(thead);
+            const tbody = element("tbody");
+            rows.slice(0, 25).forEach(row => {
+              const tr = element("tr");
+              cols.forEach(col => {
+                let cellVal = row[col];
+                if (typeof cellVal === "number") cellVal = cellVal.toLocaleString("en-IN");
+                else if (typeof cellVal === "object" && cellVal !== null) cellVal = JSON.stringify(cellVal);
+                tr.append(element("td", String(cellVal !== undefined && cellVal !== null ? cellVal : "-")));
+              });
+              tbody.append(tr);
+            });
+            tbl.append(tbody);
+            tableWrap.append(tbl);
+            return tableWrap;
+          };
+
           if (data.investigation_findings) {
             const inv = data.investigation_findings;
             const invCard = element("div", null, "chat-investigation-card");
@@ -3070,16 +3095,51 @@
             if (inv.confidence_level && inv.confidence_level.reason) {
               invCard.append(element("p", inv.confidence_level.reason, "side-note"));
             }
+
+            if (Array.isArray(inv.hypotheses_evaluated) && inv.hypotheses_evaluated.length) {
+              invCard.append(element("div", "Hypotheses Tested", "chat-inv-section-title"));
+              const hList = element("ul", null, "chat-inv-list");
+              inv.hypotheses_evaluated.forEach(h => {
+                const detail = h.finding_summary ? ` — ${h.finding_summary}` : "";
+                hList.append(element("li", `[${h.status}] ${h.name}${detail}`));
+              });
+              invCard.append(hList);
+            }
+
             const addBullets = (title, items) => {
               if (!Array.isArray(items) || !items.length) return;
               invCard.append(element("div", title, "chat-inv-section-title"));
               const ul = element("ul", null, "chat-inv-list");
-              items.slice(0, 5).forEach(x => ul.append(element("li", x)));
+              items.slice(0, 6).forEach(x => ul.append(element("li", x)));
               invCard.append(ul);
             };
-            addBullets("Risk Indicators", inv.risk_indicators);
-            addBullets("Supporting Evidence", inv.supporting_evidence);
-            addBullets("Contradictory Evidence", inv.contradictory_evidence);
+            addBullets("Key Risk Indicators", inv.risk_indicators);
+            addBullets("Factual Evidence", inv.supporting_evidence);
+            addBullets("Mitigating / Contradictory Signals", inv.contradictory_evidence);
+
+            if (Array.isArray(inv.queries_executed) && inv.queries_executed.length) {
+              invCard.append(element("div", "Queried Evidence Sources", "chat-inv-section-title"));
+              inv.queries_executed.forEach(qStep => {
+                const det = element("details", null, "chat-sql-accordion");
+                det.style.background = "var(--surface)";
+                det.style.color = "var(--ink)";
+                det.style.borderColor = "var(--border)";
+                const sum = element("summary", null, "chat-sql-summary");
+                sum.style.background = "var(--surface-subtle)";
+                sum.style.color = "var(--ink)";
+                const label = qStep.evidence_target.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+                sum.innerHTML = `<span>📊 ${label} (${qStep.rows_returned} row${qStep.rows_returned === 1 ? "" : "s"})</span><span style="font-size:11px;color:var(--muted);">${qStep.status}</span>`;
+                det.append(sum);
+                if (Array.isArray(qStep.sample_rows) && qStep.sample_rows.length) {
+                  det.append(renderDataTable(qStep.sample_rows));
+                }
+                if (qStep.sql) {
+                  const pre = element("pre", qStep.sql, "chat-sql-code");
+                  det.append(pre);
+                }
+                invCard.append(det);
+              });
+            }
             assistantCard.append(invCard);
           }
 
@@ -3103,29 +3163,7 @@
           }
 
           if (Array.isArray(data.detailed_data) && data.detailed_data.length > 0) {
-            const tableWrap = element("div", null, "chat-table-container");
-            const tbl = element("table", null, "chat-table");
-            const thead = element("thead");
-            const trHead = element("tr");
-            const cols = data.data_columns || Object.keys(data.detailed_data[0]);
-            cols.forEach(col => trHead.append(element("th", col)));
-            thead.append(trHead);
-            tbl.append(thead);
-
-            const tbody = element("tbody");
-            data.detailed_data.slice(0, 25).forEach(row => {
-              const tr = element("tr");
-              cols.forEach(col => {
-                let cellVal = row[col];
-                if (typeof cellVal === "number") cellVal = cellVal.toLocaleString("en-IN");
-                else if (typeof cellVal === "object" && cellVal !== null) cellVal = JSON.stringify(cellVal);
-                tr.append(element("td", String(cellVal !== undefined && cellVal !== null ? cellVal : "-")));
-              });
-              tbody.append(tr);
-            });
-            tbl.append(tbody);
-            tableWrap.append(tbl);
-            assistantCard.append(tableWrap);
+            assistantCard.append(renderDataTable(data.detailed_data, data.data_columns));
             if (data.detailed_data.length > 25) {
               assistantCard.append(element("small", `Showing first 25 of ${data.detailed_data.length} rows returned.`, "side-note"));
             }

@@ -245,13 +245,21 @@ class DynamicSQLGenerator:
         hypothesis_name: str,
         evidence_goal: str,
         context: SharedInvestigationContext,
+        evidence_key: Optional[str] = None,
     ) -> Tuple[str, Dict[str, int]]:
-        prompt = (
-            f"Collect evidence for hypothesis '{hypothesis_name}': {evidence_goal}. "
-            f"Customer ID: {context.customer.customer_id or 'unknown'}, "
-            f"Alert ID: {context.alert.alert_id or 'unknown'}."
-        )
-        return self.generate(question=prompt, context=context)
+        cust_id = context.customer.customer_id or "unknown"
+        if self.genai_client:
+            prompt = (
+                f"Collect evidence for hypothesis '{hypothesis_name}': {evidence_goal}. "
+                f"Target Customer ID: {cust_id}. Focus strictly on the requested evidence table(s)."
+            )
+            return self.generate(question=prompt, context=context)
+
+        # Route cleanly using evidence_goal / evidence_key without letting "Alert ID" hijack transactions
+        goal_with_key = f"{evidence_key or ''} {evidence_goal}".strip()
+        return self.normalize_sql_columns(self._schema_driven_fallback(goal_with_key, context)), {
+            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0
+        }
 
     def repair_sql(
         self,
@@ -366,22 +374,22 @@ class DynamicSQLGenerator:
                 f"FROM `card_silver.notes`\n{where}\nORDER BY note_date DESC\nLIMIT 25"
             ).strip()
 
+        if cust_id and any(w in q for w in ("purchase", "purchases", "transaction", "transactions", "spend", "history", "velocity", "declined")):
+            return (
+                "SELECT t.txn_id, t.customer_id, c.full_name AS customer_name, t.merchant_id, m.merchant_name, m.category, "
+                "t.amount, t.channel, t.txn_city, t.status, CAST(t.txn_timestamp AS STRING) AS txn_timestamp\n"
+                "FROM `card_silver.card_transactions` t\n"
+                "JOIN `card_silver.customers` c ON t.customer_id = c.customer_id\n"
+                "LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id\n"
+                f"WHERE t.customer_id = '{cust_id}'\nORDER BY t.txn_timestamp DESC\nLIMIT 50"
+            )
+
         if any(w in q for w in ("policy", "policies", "alert", "alerts", "rule", "rules", "flag", "violation")):
             if alert_id:
                 return f"SELECT * FROM `card_gold.alerts` WHERE alert_id = '{alert_id}' LIMIT 10"
             if cust_id:
                 return f"SELECT * FROM `card_gold.alerts` WHERE customer_id = '{cust_id}' ORDER BY alert_date DESC LIMIT 50"
             return "SELECT alert_id, customer_id, rule_id, alert_date, observed_value, threshold_value, status FROM `card_gold.alerts` ORDER BY alert_date DESC LIMIT 50"
-
-        if cust_id and any(w in q for w in ("purchase", "purchases", "transaction", "transactions", "spend", "history", "velocity", "declined")):
-            return (
-                "SELECT t.txn_id, t.customer_id, c.full_name AS customer_name, t.merchant_id, m.merchant_name, "
-                "t.amount, t.channel, t.txn_city, t.status, t.txn_timestamp\n"
-                "FROM `card_silver.card_transactions` t\n"
-                "JOIN `card_silver.customers` c ON t.customer_id = c.customer_id\n"
-                "LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id\n"
-                f"WHERE t.customer_id = '{cust_id}'\nORDER BY t.txn_timestamp DESC\nLIMIT 100"
-            )
 
         if cust_id:
             return f"SELECT * FROM `card_silver.customers` WHERE customer_id = '{cust_id}' LIMIT 1"

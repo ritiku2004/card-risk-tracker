@@ -293,17 +293,15 @@ class FraudCopilotService:
             return CopilotResponse(
                 status="SUCCESS", intent="AUTONOMOUS_INVESTIGATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=findings.executive_summary,
-                result_highlights=[
-                    f"Recommendation: {findings.final_recommendation}",
-                    f"Investigation Confidence: {findings.confidence_level.score}% ({findings.confidence_level.level})",
-                    f"Risk Indicators: {len(findings.risk_indicators)} | Contradictory: {len(findings.contradictory_evidence)}",
-                ],
-                detailed_data=inv_out.get("collected_rows", [])[:25],
-                data_columns=list(inv_out["collected_rows"][0].keys()) if inv_out.get("collected_rows") else [],
-                generated_sql=findings.queries_executed[0].sql if (request.include_sql and findings.queries_executed) else None,
+                result_highlights=[],
+                detailed_data=[],
+                data_columns=[],
+                generated_sql=None,
                 investigation_findings=findings, confidence=findings.confidence_level,
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id,
-                execution_time_ms=total_ms, rows_count=len(inv_out.get("collected_rows", [])), tables_accessed=tables,
+                execution_time_ms=total_ms,
+                rows_count=sum(q.rows_returned for q in findings.queries_executed),
+                tables_accessed=tables,
             )
 
         if plan.intent == "REPORT_GENERATION":
