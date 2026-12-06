@@ -131,7 +131,7 @@ class FraudCopilotService:
         schema_repo: Optional[SchemaKnowledgeRepository] = None,
         fraud_kb: Optional[FraudKnowledgeBase] = None,
         rule_repo: Optional[RuleIntelligenceRepository] = None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.5-flash",
     ):
         self.query_executor = query_executor or ReadOnlyQueryExecutor()
         self.schema_repo = schema_repo or get_schema_repository()
