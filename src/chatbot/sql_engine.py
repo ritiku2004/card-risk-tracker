@@ -226,27 +226,36 @@ class DynamicSQLGenerator:
         schema_prompt = self.schema_repo.get_schema_prompt_context(schema_query)
 
         if self.genai_client:
-            try:
-                system_inst = DYNAMIC_SQL_SYSTEM_PROMPT.format(
-                    schema_context=schema_prompt,
-                    active_context=ctx.to_prompt_summary(),
-                )
-                prompt = (
-                    f"Recent conversation:\n{conversation_history or '(none)'}\n\n"
-                    f"User / Investigation Requirement: {question}\n"
-                    "Generate the exact BigQuery Standard SQL query needed."
-                )
-                resp = self.genai_client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
-                )
-                tokens = self._extract_usage(resp)
-                sql = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
-                if sql:
-                    return sql, tokens
-            except Exception as e:
-                logger.warning(f"LLM dynamic SQL fallback (keeping client for retry): {e}")
+            system_inst = DYNAMIC_SQL_SYSTEM_PROMPT.format(
+                schema_context=schema_prompt,
+                active_context=ctx.to_prompt_summary(),
+            )
+            prompt = (
+                f"Recent conversation:\n{conversation_history or '(none)'}\n\n"
+                f"User / Investigation Requirement: {question}\n"
+                "Generate the exact BigQuery Standard SQL query needed."
+            )
+            for attempt in range(3):
+                try:
+                    resp = self.genai_client.models.generate_content(
+                        model=self.model_name,
+                        contents=prompt,
+                        config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
+                    )
+                    tokens = self._extract_usage(resp)
+                    sql = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
+                    if sql:
+                        return sql, tokens
+                    break
+                except Exception as e:
+                    err_str = str(e)
+                    if ("429" in err_str or "RESOURCE_EXHAUSTED" in err_str) and attempt < 2:
+                        delay = 1.5 * (2 ** attempt)
+                        logger.warning(f"LLM dynamic SQL rate-limited (429), retrying in {delay:.1f}s...")
+                        time.sleep(delay)
+                        continue
+                    logger.warning(f"LLM dynamic SQL fallback (keeping client for retry): {e}")
+                    break
 
         fallback_input = f"{evidence_key or ''} {question}".strip()
         return self.normalize_sql_columns(self._schema_driven_fallback(fallback_input, ctx)), tokens
