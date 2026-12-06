@@ -3121,6 +3121,7 @@
             addBullets("Key Risk Indicators", inv.risk_indicators);
             addBullets("Factual Evidence", inv.supporting_evidence);
             addBullets("Mitigating / Contradictory Signals", inv.contradictory_evidence);
+            addBullets("Suggested Customer Verification Questions", inv.customer_questions);
 
             if (Array.isArray(inv.queries_executed) && inv.queries_executed.length) {
               invCard.append(element("div", "Queried Evidence Sources", "chat-inv-section-title"));
@@ -3194,8 +3195,51 @@
             assistantCard.append(accordion);
           }
 
+          if (Array.isArray(data.step_traces) && data.step_traces.length) {
+            const traceAcc = element("details", null, "chat-sql-accordion");
+            traceAcc.style.background = "var(--surface)";
+            traceAcc.style.color = "var(--ink)";
+            traceAcc.style.borderColor = "var(--border)";
+            const traceSum = element("summary", null, "chat-sql-summary");
+            traceSum.style.background = "var(--surface-subtle)";
+            traceSum.style.color = "var(--ink)";
+            traceSum.innerHTML = `<span>🧭 Execution Steps (${data.step_traces.length} steps)</span><span style="font-size:11px;color:var(--muted);">Step-by-step trace</span>`;
+            const traceBody = element("div", null, "details-content");
+            traceBody.style.padding = "8px 12px";
+            const ol = element("ol", null, "chat-inv-list");
+            data.step_traces.forEach(st => {
+              const li = element("li");
+              li.style.marginBottom = "6px";
+              const hdr = element("strong", `Step ${st.step_number} — ${st.step_name} (${st.duration_ms} ms) [${st.status}]: `);
+              li.append(hdr, document.createTextNode(st.summary || ""));
+              if (Array.isArray(st.details) && st.details.length) {
+                const sub = element("ul", null, "chat-inv-list");
+                st.details.slice(0, 6).forEach(d => sub.append(element("li", d)));
+                li.append(sub);
+              }
+              ol.append(li);
+            });
+            traceBody.append(ol);
+            traceAcc.append(traceSum, traceBody);
+            assistantCard.append(traceAcc);
+          }
+
           const metaBar = element("div", null, "chat-meta-bar");
-          metaBar.append(element("span", `⏱ ${data.execution_time_ms} ms`, "chat-meta-tag"));
+          const m = data.metrics || {};
+          metaBar.append(element("span", `⏱ ${m.total_time_ms ?? data.execution_time_ms} ms`, "chat-meta-tag"));
+          if (m.planning_time_ms !== undefined || m.query_execution_time_ms !== undefined) {
+            metaBar.append(element("span", `⚡ Plan ${m.planning_time_ms ?? 0}ms · SQL ${m.query_execution_time_ms ?? 0}ms · Synth ${m.response_generation_time_ms ?? 0}ms`, "chat-meta-tag"));
+          }
+          if (m.tokens_used !== undefined) {
+            const tokLabel = m.tokens_used > 0
+              ? `🪙 ${m.tokens_used.toLocaleString("en-IN")} tok (${m.prompt_tokens} in / ${m.completion_tokens} out)`
+              : "🪙 0 LLM tokens (rule/schema engine)";
+            metaBar.append(element("span", tokLabel, "chat-meta-tag"));
+          }
+          if (m.estimated_cost_usd > 0) {
+            metaBar.append(element("span", `💲 $${m.estimated_cost_usd.toFixed(6)}`, "chat-meta-tag"));
+          }
+          if (m.queries_generated) metaBar.append(element("span", `🔎 ${m.queries_generated} queries`, "chat-meta-tag"));
           if (data.rows_count !== undefined) metaBar.append(element("span", `📋 ${data.rows_count} rows`, "chat-meta-tag"));
           if (data.tables_accessed && data.tables_accessed.length) {
             metaBar.append(element("span", `🗄 Tables: ${data.tables_accessed.join(", ")}`, "chat-meta-tag"));

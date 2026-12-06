@@ -33,15 +33,20 @@ FORBIDDEN_PATTERNS = [re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE) for kw 
 TABLE_EXTRACTION_PATTERN = re.compile(r"\b(?:FROM|JOIN)\s+`?([a-zA-Z0-9_\-\.]+)(?:`|\b)", re.IGNORECASE)
 LIMIT_PATTERN = re.compile(r"\bLIMIT\s+(\d+)\b", re.IGNORECASE)
 
-DYNAMIC_SQL_SYSTEM_PROMPT = """You are a BigQuery Fraud Investigation SQL Generator.
-Generate syntactically valid, partition-aware, read-only BigQuery Standard SQL.
+DYNAMIC_SQL_SYSTEM_PROMPT = """You are an expert BigQuery Standard SQL Generator for a Credit Card Fraud & Risk platform.
+Generate ONE accurate, optimized, read-only BigQuery SQL query that satisfies the user's exact request.
 
-RULES:
+STRICT RULES:
 1. ONLY generate a single SELECT or WITH ... SELECT statement.
-2. NEVER query INFORMATION_SCHEMA. Use only tables and relationships in Schema Context.
-3. Use backticked fully-qualified table names (e.g. `card_silver.customers`, `card_gold.alerts`).
-4. Filter on partition keys (`txn_timestamp`, `alert_date`, `summary_month`, `event_time`, `dispute_date`, `paid_at`, `note_date`, `run_time`) when appropriate.
-5. Include a LIMIT <= 500 and return ONLY SQL inside ```sql ... ``` fences.
+2. NEVER query INFORMATION_SCHEMA. Use only the exact table and column names from Schema Context.
+3. Always use backticked fully-qualified table names (e.g. `card_silver.card_transactions`, `card_gold.alerts`).
+4. Match BigQuery column types accurately:
+   - `txn_timestamp`, `paid_at`, `event_time`, `load_timestamp` are DATETIME (use `DATETIME(...)`, `DATE(txn_timestamp)`, `DATETIME_DIFF(...)`).
+   - `alert_date`, `dispute_date`, `note_date`, `summary_month`, `customer_since`, `onboarded_date` are DATE.
+   - `run_time` is TIMESTAMP.
+   - Exact enum values: `card_transactions.status` in ('APPROVED', 'DECLINED'); `channel` in ('IN_STORE', 'ONLINE', 'ATM'); `card_repayments.method` in ('CASH', 'TRANSFER'); `disputes.status` in ('OPEN', 'CONFIRMED_FRAUD', 'REJECTED'); `alerts.status` in ('NEW', 'OPEN', 'INVESTIGATING', 'REVIEWED_CLEAR', 'REVIEWED_ESCALATE').
+5. If the user asks about "this alert", "this customer", or "this case", filter using the IDs in Active Context.
+6. Include a LIMIT <= 500 and return ONLY the SQL query inside ```sql ... ``` fences.
 
 Schema Context:
 {schema_context}
@@ -50,7 +55,7 @@ Active Investigation Context:
 {active_context}
 
 Reference Context:
-- Evaluation Period: '2026-09' (Reference Date: DATE '2026-09-30')
+- Evaluation Month: '2026-09' | Baseline Window: '2026-07-01' to '2026-08-31' | Reference Date: DATE '2026-09-30'
 - Currency: INR
 """
 
@@ -197,15 +202,28 @@ class DynamicSQLGenerator:
         fence = re.search(r"```(?:sql)?\s*(.*?)\s*```", cleaned, re.DOTALL | re.IGNORECASE)
         return fence.group(1).strip() if fence else cleaned
 
+    @staticmethod
+    def _extract_usage(resp: Any) -> Dict[str, int]:
+        usage = getattr(resp, "usage_metadata", None)
+        if not usage:
+            return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        p = int(getattr(usage, "prompt_token_count", 0) or 0)
+        c = int(getattr(usage, "candidates_token_count", 0) or 0)
+        t = int(getattr(usage, "total_token_count", 0) or (p + c))
+        return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
+
     def generate(
         self,
         question: str,
         context: Optional[SharedInvestigationContext] = None,
         conversation_history: str = "",
+        evidence_key: Optional[str] = None,
     ) -> Tuple[str, Dict[str, int]]:
         tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         ctx = context or SharedInvestigationContext()
-        schema_prompt = self.schema_repo.get_schema_prompt_context(f"{question} {ctx.to_prompt_summary()}")
+        # Pass full schema context for user ad-hoc SQL queries so LLM never misses a table/join
+        schema_query = f"{evidence_key} {question}" if evidence_key else None
+        schema_prompt = self.schema_repo.get_schema_prompt_context(schema_query)
 
         if self.genai_client:
             try:
@@ -215,30 +233,23 @@ class DynamicSQLGenerator:
                 )
                 prompt = (
                     f"Recent conversation:\n{conversation_history or '(none)'}\n\n"
-                    f"Request: {question}\nGenerate optimal read-only BigQuery SQL."
+                    f"User / Investigation Requirement: {question}\n"
+                    "Generate the exact BigQuery Standard SQL query needed."
                 )
                 resp = self.genai_client.models.generate_content(
                     model=self.model_name,
                     contents=prompt,
                     config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
                 )
-                usage = getattr(resp, "usage_metadata", None)
-                if usage:
-                    tokens["prompt_tokens"] = getattr(usage, "prompt_token_count", 0) or 0
-                    tokens["completion_tokens"] = getattr(usage, "candidates_token_count", 0) or 0
-                    tokens["total_tokens"] = getattr(usage, "total_token_count", 0) or (
-                        tokens["prompt_tokens"] + tokens["completion_tokens"]
-                    )
+                tokens = self._extract_usage(resp)
                 sql = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
                 if sql:
                     return sql, tokens
             except Exception as e:
-                err_str = str(e)
-                logger.warning(f"LLM dynamic SQL fallback: {err_str}")
-                if any(code in err_str for code in ("404", "403", "NOT_FOUND")):
-                    self.genai_client = None
+                logger.warning(f"LLM dynamic SQL fallback (keeping client for retry): {e}")
 
-        return self.normalize_sql_columns(self._schema_driven_fallback(question, ctx)), tokens
+        fallback_input = f"{evidence_key or ''} {question}".strip()
+        return self.normalize_sql_columns(self._schema_driven_fallback(fallback_input, ctx)), tokens
 
     def generate_for_evidence(
         self,
@@ -253,9 +264,8 @@ class DynamicSQLGenerator:
                 f"Collect evidence for hypothesis '{hypothesis_name}': {evidence_goal}. "
                 f"Target Customer ID: {cust_id}. Focus strictly on the requested evidence table(s)."
             )
-            return self.generate(question=prompt, context=context)
+            return self.generate(question=prompt, context=context, evidence_key=evidence_key)
 
-        # Route cleanly using evidence_goal / evidence_key without letting "Alert ID" hijack transactions
         goal_with_key = f"{evidence_key or ''} {evidence_goal}".strip()
         return self.normalize_sql_columns(self._schema_driven_fallback(goal_with_key, context)), {
             "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0
@@ -267,16 +277,17 @@ class DynamicSQLGenerator:
         error_message: str,
         question: str,
         context: Optional[SharedInvestigationContext] = None,
-    ) -> Optional[str]:
+    ) -> Tuple[Optional[str], Dict[str, int]]:
+        tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         healed = self.normalize_sql_columns(failed_sql)
         if healed.strip() != failed_sql.strip():
-            return healed
+            return healed, tokens
 
         if self.genai_client:
             try:
                 ctx = context or SharedInvestigationContext()
                 system_inst = DYNAMIC_SQL_SYSTEM_PROMPT.format(
-                    schema_context=self.schema_repo.get_schema_prompt_context(question),
+                    schema_context=self.schema_repo.get_schema_prompt_context(None),
                     active_context=ctx.to_prompt_summary(),
                 )
                 repair_prompt = (
@@ -289,10 +300,12 @@ class DynamicSQLGenerator:
                     contents=repair_prompt,
                     config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
                 )
-                return self.normalize_sql_columns(self.extract_sql_block(resp.text or "")) or None
+                tokens = self._extract_usage(resp)
+                fixed = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
+                return (fixed or None), tokens
             except Exception as e:
                 logger.warning(f"LLM SQL repair failed: {e}")
-        return None
+        return None, tokens
 
     def _schema_driven_fallback(self, question: str, ctx: SharedInvestigationContext) -> str:
         q = (question or "").lower()
@@ -320,6 +333,14 @@ class DynamicSQLGenerator:
                 "WHERE m.month = '2026-09'\nORDER BY m.total_spend DESC\n"
                 f"LIMIT {lim}"
             )
+
+        if any(w in q for w in ("monthly_summary", "monthly summary", "monthly spend", "baseline spend", "total_repaid", "repaid_by_others")):
+            where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""
+            return (
+                "SELECT customer_id, month, CAST(summary_month AS STRING) AS summary_month, "
+                "total_spend, total_repaid, cash_repaid, repaid_by_others\n"
+                f"FROM `card_gold.monthly_card_summary`\n{where}\nORDER BY summary_month DESC\nLIMIT 24"
+            ).strip()
 
         if any(w in q for w in ("security event", "account event", "account_events", "takeover", "password", "phone change", "device")):
             where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""

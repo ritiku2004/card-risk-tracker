@@ -1,8 +1,8 @@
 """
 src/chatbot/copilot.py
 Main Fraud Investigation Copilot orchestrator.
-Clean, readable entry point wiring Guardrails, Context, Memory, Planning,
-Dynamic SQL, Autonomous Investigation, Reporting, Audit Trail, and Observability.
+Wires Guardrails, Context, Memory, Planning, Dynamic SQL, Autonomous Investigation,
+Reporting, Audit Trail, Step Traces, and Cost/Latency Metrics.
 """
 
 import logging
@@ -19,6 +19,7 @@ from src.chatbot.investigation import (
     ExecutionPlanner,
     InvestigationConfidence,
     InvestigationFindings,
+    StepTrace,
 )
 from src.chatbot.knowledge import (
     FraudKnowledgeBase,
@@ -47,11 +48,15 @@ logger = logging.getLogger("card_risk.chatbot.copilot")
 
 
 def resolve_region() -> str:
-    for env_key in ("GOOGLE_CLOUD_REGION", "VERTEXAI_LOCATION", "GCP_REGION", "CLOUD_ML_REGION"):
+    for env_key in ("GOOGLE_CLOUD_REGION", "GOOGLE_CLOUD_LOCATION", "VERTEXAI_LOCATION", "GCP_REGION", "CLOUD_ML_REGION"):
         val = os.environ.get(env_key)
         if val and val.strip():
             return val.strip()
     return "asia-south1"
+
+
+def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
+    return round((prompt_tokens / 1_000_000.0) * 0.15 + (completion_tokens / 1_000_000.0) * 0.60, 6)
 
 
 class CopilotChatMessage(BaseModel):
@@ -63,6 +68,21 @@ class CopilotClarificationOption(BaseModel):
     label: str
     value: str
     description: Optional[str] = None
+
+
+class CopilotResponseMetrics(BaseModel):
+    tokens_used: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    planning_time_ms: float = 0.0
+    retrieval_time_ms: float = 0.0
+    query_execution_time_ms: float = 0.0
+    response_generation_time_ms: float = 0.0
+    total_time_ms: float = 0.0
+    queries_generated: int = 0
+    tables_accessed_count: int = 0
+    bytes_processed: Optional[int] = None
 
 
 class CopilotRequest(BaseModel):
@@ -90,6 +110,8 @@ class CopilotResponse(BaseModel):
     investigation_findings: Optional[InvestigationFindings] = None
     confidence: Optional[InvestigationConfidence] = None
     report: Optional[CopilotReport] = None
+    step_traces: List[StepTrace] = Field(default_factory=list)
+    metrics: CopilotResponseMetrics = Field(default_factory=CopilotResponseMetrics)
     context_snapshot: Optional[SharedInvestigationContext] = None
     audit_id: Optional[str] = None
     trace_id: Optional[str] = None
@@ -126,19 +148,15 @@ class FraudCopilotService:
 
         self.context_engine = ContextEngine(query_runner=self._context_query_runner)
         self.planner = ExecutionPlanner(
-            fraud_kb=self.fraud_kb,
-            rule_repo=self.rule_repo,
-            genai_client=self.genai_client,
-            model_name=self.model_name,
+            fraud_kb=self.fraud_kb, rule_repo=self.rule_repo,
+            genai_client=self.genai_client, model_name=self.model_name,
         )
         self.sql_generator = DynamicSQLGenerator(
             schema_repo=self.schema_repo, genai_client=self.genai_client, model_name=self.model_name
         )
         self.investigation_engine = AutonomousInvestigationEngine(
-            sql_generator=self.sql_generator,
-            query_executor=self.query_executor,
-            genai_client=self.genai_client,
-            model_name=self.model_name,
+            sql_generator=self.sql_generator, query_executor=self.query_executor,
+            genai_client=self.genai_client, model_name=self.model_name,
         )
         self.report_generator = ReportGenerator(query_executor=self.query_executor)
 
@@ -146,11 +164,7 @@ class FraudCopilotService:
         api_key = os.environ.get("GEMINI_API_KEY")
         use_vertex_env = os.environ.get("GOOGLE_GENAI_USE_VERTEXAI")
         bq_client_live = getattr(self.query_executor.warehouse_client, "client", None) is not None
-        use_vertex = (
-            use_vertex_env.lower() == "true"
-            if use_vertex_env is not None
-            else bq_client_live
-        )
+        use_vertex = (use_vertex_env.lower() == "true") if use_vertex_env is not None else bq_client_live
         bq_proj = getattr(self.query_executor.warehouse_client, "project_id", None)
         project = resolve_project_id(bq_proj)
         try:
@@ -179,8 +193,7 @@ class FraudCopilotService:
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
             audit = self.audit_store.record(
                 InvestigationAuditRecord(
-                    session_id=session_id,
-                    user_question=question,
+                    session_id=session_id, user_question=question,
                     reasoning_steps=[f"Blocked by PromptInjectionGuard: {sec.category}"],
                     final_response=sec.reason or "Blocked by prompt security guardrails.",
                 )
@@ -189,14 +202,11 @@ class FraudCopilotService:
                 CopilotTraceMetric(operation="blocked", status="BLOCKED", latency=LatencyMetrics(total_time_ms=total_ms))
             )
             return CopilotResponse(
-                status="BLOCKED",
-                intent="SECURITY_BLOCKED",
-                user_question=question,
-                business_summary="Request blocked by Copilot security guardrails.",
-                error_message=sec.reason,
-                audit_id=audit.audit_id,
-                trace_id=trace.trace_id,
-                execution_time_ms=total_ms,
+                status="BLOCKED", intent="SECURITY_BLOCKED", user_question=question,
+                business_summary="Request blocked by Copilot security guardrails.", error_message=sec.reason,
+                step_traces=[StepTrace(step_number=1, step_name="Security Guardrail", status="FAILED", summary=sec.reason or "Blocked")],
+                metrics=CopilotResponseMetrics(total_time_ms=total_ms),
+                audit_id=audit.audit_id, trace_id=trace.trace_id, execution_time_ms=total_ms,
             )
 
         # 2. Context Resolution & Session Memory
@@ -231,19 +241,17 @@ class FraudCopilotService:
         self.memory.append_turn(session_id, "user", question, intent=plan.intent)
 
         if plan.intent == "CLARIFICATION" or plan.is_ambiguous:
+            total_ms = round((time.perf_counter() - t_start) * 1000, 2)
             msg = plan.clarification_question or "Please clarify the target entity."
             self.memory.append_turn(session_id, "assistant", msg, intent="CLARIFICATION")
             return CopilotResponse(
-                status="CLARIFICATION_NEEDED",
-                intent="CLARIFICATION",
-                mode=shared_ctx.mode,
-                page_type=shared_ctx.page_type,
-                user_question=question,
-                business_summary=msg,
+                status="CLARIFICATION_NEEDED", intent="CLARIFICATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
+                user_question=question, business_summary=msg,
                 clarification_question=msg,
                 clarification_options=[CopilotClarificationOption(**o) for o in plan.clarification_options],
-                context_snapshot=shared_ctx,
-                execution_time_ms=round((time.perf_counter() - t_start) * 1000, 2),
+                step_traces=[StepTrace(step_number=1, step_name="Intent & Disambiguation", summary=plan.reasoning, duration_ms=planning_ms)],
+                metrics=CopilotResponseMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, total_time_ms=total_ms),
+                context_snapshot=shared_ctx, execution_time_ms=total_ms,
             )
 
         if plan.intent in ("DIRECT_ANSWER", "KNOWLEDGE_EXPLANATION") and plan.direct_response:
@@ -268,6 +276,8 @@ class FraudCopilotService:
                 status="DIRECT_RESPONSE", intent=plan.intent, mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=resp_text,
                 result_highlights=["Knowledge & Policy Intelligence", "No database scan required"],
+                step_traces=[StepTrace(step_number=1, step_name="Knowledge Resolution", summary=plan.reasoning, duration_ms=planning_ms)],
+                metrics=CopilotResponseMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, total_time_ms=total_ms),
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id, execution_time_ms=total_ms,
             )
 
@@ -277,10 +287,16 @@ class FraudCopilotService:
             inv_ms = round((time.perf_counter() - t_inv) * 1000, 2)
             findings: InvestigationFindings = inv_out["findings"]
             token_usage = inv_out["token_usage"]
+            p_tok = token_usage.get("prompt_tokens", 0) + plan.token_usage.get("prompt_tokens", 0)
+            c_tok = token_usage.get("completion_tokens", 0) + plan.token_usage.get("completion_tokens", 0)
+            tot_tok = token_usage.get("total_tokens", 0) + plan.token_usage.get("total_tokens", 0)
+            est_cost = _estimate_cost_usd(p_tok, c_tok)
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
             tables = sorted({t for q in findings.queries_executed for t in q.tables_accessed})
             query_ms = round(sum(q.execution_time_ms for q in findings.queries_executed), 2)
+            syn_ms = round(sum(s.duration_ms for s in findings.step_traces if s.step_number in (5, 6)), 2)
+
             audit = self.audit_store.record(
                 InvestigationAuditRecord(
                     session_id=session_id, mode=shared_ctx.mode, page_type=shared_ctx.page_type,
@@ -290,7 +306,7 @@ class FraudCopilotService:
                         AuditedQuery(sql=q.sql, status=q.status, tables_accessed=q.tables_accessed, rows_returned=q.rows_returned, execution_time_ms=q.execution_time_ms, error=q.error)
                         for q in findings.queries_executed
                     ],
-                    data_retrieved=inv_out.get("collected_rows", []),
+                    data_retrieved=[],
                     reasoning_steps=findings.reasoning_steps,
                     findings=findings.model_dump(),
                     final_response=findings.executive_summary,
@@ -299,21 +315,32 @@ class FraudCopilotService:
             trace = self.observability.record_trace(
                 CopilotTraceMetric(
                     operation="autonomous_investigation", mode=shared_ctx.mode,
-                    cost=CostMetrics(tokens_used=token_usage.get("total_tokens", 0), prompt_tokens=token_usage.get("prompt_tokens", 0), completion_tokens=token_usage.get("completion_tokens", 0)),
-                    latency=LatencyMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, query_execution_time_ms=query_ms, total_time_ms=total_ms),
-                    investigation=InvestigationTelemetry(number_of_queries_generated=len(findings.queries_executed), number_of_tables_accessed=len(tables), tables_accessed=tables, investigation_duration_ms=inv_ms, confidence_score=findings.confidence_level.score),
+                    cost=CostMetrics(tokens_used=tot_tok, prompt_tokens=p_tok, completion_tokens=c_tok, estimated_cost_usd=est_cost),
+                    latency=LatencyMetrics(
+                        planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms,
+                        query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms,
+                    ),
+                    investigation=InvestigationTelemetry(
+                        number_of_queries_generated=len(findings.queries_executed),
+                        number_of_tables_accessed=len(tables), tables_accessed=tables,
+                        investigation_duration_ms=inv_ms, confidence_score=findings.confidence_level.score,
+                    ),
                 )
             )
             self.memory.update_entities(session_id, investigation_id=findings.investigation_id)
             self.memory.append_turn(session_id, "assistant", findings.executive_summary, intent="AUTONOMOUS_INVESTIGATION")
+            resp_metrics = CopilotResponseMetrics(
+                tokens_used=tot_tok, prompt_tokens=p_tok, completion_tokens=c_tok, estimated_cost_usd=est_cost,
+                planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms,
+                query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms,
+                queries_generated=len(findings.queries_executed), tables_accessed_count=len(tables),
+            )
             return CopilotResponse(
                 status="SUCCESS", intent="AUTONOMOUS_INVESTIGATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=findings.executive_summary,
-                result_highlights=[],
-                detailed_data=[],
-                data_columns=[],
-                generated_sql=None,
+                result_highlights=[], detailed_data=[], data_columns=[], generated_sql=None,
                 investigation_findings=findings, confidence=findings.confidence_level,
+                step_traces=findings.step_traces, metrics=resp_metrics,
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id,
                 execution_time_ms=total_ms,
                 rows_count=sum(q.rows_returned for q in findings.queries_executed),
@@ -322,7 +349,9 @@ class FraudCopilotService:
 
         if plan.intent == "REPORT_GENERATION":
             rtype = plan.report_type or "weekly"
+            t_rep = time.perf_counter()
             report = self.report_generator.generate(report_type=rtype, context=shared_ctx, customer_id=shared_ctx.customer.customer_id)
+            rep_ms = round((time.perf_counter() - t_rep) * 1000, 2)
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
             audit = self.audit_store.record(
                 InvestigationAuditRecord(
@@ -336,7 +365,7 @@ class FraudCopilotService:
             trace = self.observability.record_trace(
                 CopilotTraceMetric(
                     operation=f"report_{rtype}", mode=shared_ctx.mode,
-                    latency=LatencyMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, total_time_ms=total_ms),
+                    latency=LatencyMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, query_execution_time_ms=rep_ms, total_time_ms=total_ms),
                     investigation=InvestigationTelemetry(number_of_queries_generated=len(report.queries_executed)),
                 )
             )
@@ -345,13 +374,27 @@ class FraudCopilotService:
                 status="SUCCESS", intent="REPORT_GENERATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=report.executive_summary,
                 result_highlights=[report.title, f"Sections: {len(report.sections)}", f"Recommendations: {len(report.recommendations)}"],
-                report=report, context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id, execution_time_ms=total_ms,
+                report=report,
+                step_traces=[
+                    StepTrace(step_number=1, step_name="Report Planning", summary=plan.reasoning, duration_ms=planning_ms),
+                    StepTrace(step_number=2, step_name="Data Aggregation & Formatting", summary=f"Executed {len(report.queries_executed)} query(ies) for {rtype} report.", duration_ms=rep_ms),
+                ],
+                metrics=CopilotResponseMetrics(
+                    planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms,
+                    query_execution_time_ms=rep_ms, total_time_ms=total_ms,
+                    queries_generated=len(report.queries_executed),
+                ),
+                context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id, execution_time_ms=total_ms,
             )
 
         # Default: Dynamic SQL Data Query
         try:
+            t_sql = time.perf_counter()
             generated_sql, sql_tokens = self.sql_generator.generate(question=question, context=shared_ctx, conversation_history=history_str)
+            sql_gen_ms = round((time.perf_counter() - t_sql) * 1000, 2)
+
             t_q = time.perf_counter()
+            repair_tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
             try:
                 rows, validation, metric = self.query_executor.execute_readonly_query(
                     sql=generated_sql, user_question=question, request_limit=request.max_rows or 100, mask_pii=True
@@ -359,7 +402,7 @@ class FraudCopilotService:
             except PermissionError:
                 raise
             except Exception as exec_err:
-                healed = self.sql_generator.repair_sql(generated_sql, str(exec_err), question, shared_ctx)
+                healed, repair_tokens = self.sql_generator.repair_sql(generated_sql, str(exec_err), question, shared_ctx)
                 if healed and healed.strip() != generated_sql.strip():
                     rows, validation, metric = self.query_executor.execute_readonly_query(
                         sql=healed, user_question=question, request_limit=request.max_rows or 100, mask_pii=True
@@ -376,33 +419,48 @@ class FraudCopilotService:
             summary_text = PIIMasker.mask_text(synthesis.get("business_summary", "Query completed successfully."))
             highlights = [PIIMasker.mask_text(h) for h in synthesis.get("result_highlights", [])]
 
+            p_tok = sql_tokens.get("prompt_tokens", 0) + repair_tokens.get("prompt_tokens", 0) + syn_tokens.get("prompt_tokens", 0)
+            c_tok = sql_tokens.get("completion_tokens", 0) + repair_tokens.get("completion_tokens", 0) + syn_tokens.get("completion_tokens", 0)
+            tot_tok = sql_tokens.get("total_tokens", 0) + repair_tokens.get("total_tokens", 0) + syn_tokens.get("total_tokens", 0)
+            est_cost = _estimate_cost_usd(p_tok, c_tok)
+
+            step_traces = [
+                StepTrace(step_number=1, step_name="Context & Intent Planning", summary=f"Mode={shared_ctx.mode} | {plan.reasoning}", duration_ms=planning_ms + retrieval_ms),
+                StepTrace(step_number=2, step_name="Dynamic SQL Generation", summary="Compiled schema-driven BigQuery SQL from schema_context.yaml.", duration_ms=sql_gen_ms, details=[validation.sanitized_sql]),
+                StepTrace(step_number=3, step_name="Read-Only Validation & Execution", summary=f"Returned {len(rows)} row(s) from {', '.join(validation.tables_accessed) or 'BigQuery'}.", duration_ms=query_ms),
+                StepTrace(step_number=4, step_name="PII Masking & Synthesis", summary="Masked sensitive columns and synthesized business summary.", duration_ms=syn_ms),
+            ]
+
             audit = self.audit_store.record(
                 InvestigationAuditRecord(
                     session_id=session_id, mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                     alert_id=shared_ctx.alert.alert_id, customer_id=shared_ctx.customer.customer_id,
                     user_question=question, generated_plan=plan.steps,
                     generated_queries=[AuditedQuery(sql=validation.sanitized_sql, status="EXECUTED", tables_accessed=validation.tables_accessed, rows_returned=len(rows), execution_time_ms=metric.execution_time_ms)],
-                    data_retrieved=rows[:20], reasoning_steps=[plan.reasoning], final_response=summary_text,
+                    data_retrieved=rows[:20], reasoning_steps=[s.summary for s in step_traces], final_response=summary_text,
                 )
             )
             trace = self.observability.record_trace(
                 CopilotTraceMetric(
                     operation="database_query", mode=shared_ctx.mode,
-                    cost=CostMetrics(
-                        tokens_used=sql_tokens.get("total_tokens", 0) + syn_tokens.get("total_tokens", 0),
-                        prompt_tokens=sql_tokens.get("prompt_tokens", 0) + syn_tokens.get("prompt_tokens", 0),
-                        completion_tokens=sql_tokens.get("completion_tokens", 0) + syn_tokens.get("completion_tokens", 0),
-                    ),
+                    cost=CostMetrics(tokens_used=tot_tok, prompt_tokens=p_tok, completion_tokens=c_tok, estimated_cost_usd=est_cost),
                     latency=LatencyMetrics(planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms, query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms),
                     investigation=InvestigationTelemetry(number_of_queries_generated=1, number_of_tables_accessed=len(validation.tables_accessed), tables_accessed=validation.tables_accessed),
                 )
             )
             self.memory.append_turn(session_id, "assistant", summary_text, intent="DATABASE_QUERY")
+            resp_metrics = CopilotResponseMetrics(
+                tokens_used=tot_tok, prompt_tokens=p_tok, completion_tokens=c_tok, estimated_cost_usd=est_cost,
+                planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms,
+                query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms,
+                queries_generated=1, tables_accessed_count=len(validation.tables_accessed), bytes_processed=metric.bytes_processed,
+            )
             return CopilotResponse(
                 status="SUCCESS", intent="DATABASE_QUERY", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=summary_text, result_highlights=highlights,
                 detailed_data=rows, data_columns=list(rows[0].keys()) if rows else [],
                 generated_sql=validation.sanitized_sql if request.include_sql else None,
+                step_traces=step_traces, metrics=resp_metrics,
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id,
                 execution_time_ms=total_ms, rows_count=len(rows), tables_accessed=validation.tables_accessed,
                 bytes_processed=metric.bytes_processed,

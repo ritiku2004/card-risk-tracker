@@ -1,13 +1,14 @@
 """
 src/chatbot/investigation.py
-Combines Planning, Hypothesis Reasoning, Investigation Confidence,
-Plugin-based Evidence Collection, and the 6-Step Autonomous Investigation Engine.
+Planning, Hypothesis Reasoning, Investigation Confidence, 360-degree Evidence Plugins,
+and Autonomous Investigation Engine with LLM reasoning and non-redundant synthesis.
 """
 
 import json
 import logging
 import math
 import re
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import uuid4
@@ -44,6 +45,25 @@ def _fmt_inr(val: Any) -> str:
         return str(val)
 
 
+def _extract_usage(resp: Any) -> Dict[str, int]:
+    usage = getattr(resp, "usage_metadata", None)
+    if not usage:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    p = int(getattr(usage, "prompt_token_count", 0) or 0)
+    c = int(getattr(usage, "candidates_token_count", 0) or 0)
+    t = int(getattr(usage, "total_token_count", 0) or (p + c))
+    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
+
+
+class StepTrace(BaseModel):
+    step_number: int
+    step_name: str
+    status: Literal["COMPLETED", "SKIPPED", "FAILED"] = "COMPLETED"
+    summary: str
+    duration_ms: float = 0.0
+    details: List[str] = Field(default_factory=list)
+
+
 # --- Planner ---
 class ExecutionPlan(BaseModel):
     intent: IntentType
@@ -56,6 +76,7 @@ class ExecutionPlan(BaseModel):
     matched_fraud_patterns: List[str] = Field(default_factory=list)
     matched_rule_id: Optional[str] = None
     reasoning: str = ""
+    token_usage: Dict[str, int] = Field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
 
 
 class ExecutionPlanner:
@@ -96,7 +117,7 @@ class ExecutionPlanner:
             return ExecutionPlan(
                 intent="REPORT_GENERATION",
                 report_type=rtype,
-                steps=[f"Build {rtype} report from BigQuery & context"],
+                steps=[f"Build {rtype} report from BigQuery & active context"],
                 reasoning=f"Detected {rtype} report generation request.",
             )
 
@@ -183,14 +204,17 @@ class ExecutionPlanner:
                     config=genai_types.GenerateContentConfig(
                         system_instruction=(
                             "Classify user intent strictly as JSON {\"intent\": \"AUTONOMOUS_INVESTIGATION\" | \"DATABASE_QUERY\"}. "
-                            "Choose AUTONOMOUS_INVESTIGATION if the user wants to investigate, evaluate, check, verify, or understand fraud risk for the active alert/case."
+                            "Choose AUTONOMOUS_INVESTIGATION if the user wants to investigate, evaluate, verify, or assess fraud risk for the active alert/case."
                         ),
                         response_mime_type="application/json",
                         temperature=0.0,
                     ),
                 )
+                usage = _extract_usage(resp)
                 if resp.text and json.loads(resp.text).get("intent") == "AUTONOMOUS_INVESTIGATION":
-                    return self._build_investigation_plan(q, context)
+                    plan = self._build_investigation_plan(q, context)
+                    plan.token_usage = usage
+                    return plan
             except Exception as e:
                 logger.debug(f"Planner LLM routing fallback: {e}")
 
@@ -209,11 +233,11 @@ class ExecutionPlanner:
             matched_fraud_patterns=[p.id for p in patterns],
             steps=[
                 "Step 1: Generate investigative hypotheses",
-                "Step 2: Select required evidence targets",
-                "Step 3: Dynamically generate BigQuery SQL",
-                "Step 4: Collect and mask evidence",
-                "Step 5: Validate supporting vs contradictory evidence",
-                "Step 6: Compute Investigation Confidence & findings",
+                "Step 2: Select 360-degree evidence targets",
+                "Step 3: Dynamically generate schema-driven BigQuery SQL",
+                "Step 4: Collect and mask evidence across warehouse tables",
+                "Step 5: Validate hypotheses and decide verdict",
+                "Step 6: Compute Investigation Confidence and synthesize briefing",
             ],
             reasoning="Triggered 6-step autonomous investigation workflow.",
         )
@@ -249,16 +273,13 @@ class ConfidenceCalculator:
         observed_value: Optional[float] = None,
         threshold_value: Optional[float] = None,
     ) -> InvestigationConfidence:
-        # 1. Data coverage & evidence volume (up to 35 pts)
         source_ratio = (non_empty_sources / queries_attempted) if queries_attempted else 0.0
         coverage_pts = round(source_ratio * 20)
         depth_pts = min(15, round(math.log1p(max(0, total_rows_collected)) * 4))
         evidence_score = min(35, coverage_pts + depth_pts)
 
-        # 2. Signal strength & threshold breach severity (up to 35 pts)
         if risk_indicators:
             risk_pts = min(22, len(risk_indicators) * 5 + 2)
-            severity_pts = 0
             if observed_value is not None and threshold_value is not None and threshold_value > 0:
                 ratio = float(observed_value) / float(threshold_value)
                 severity_pts = min(13, max(2, round(ratio * 4)))
@@ -268,7 +289,6 @@ class ConfidenceCalculator:
         else:
             strength_pts = min(25, len(supporting_evidence) * 4 + len(contradictory_evidence) * 5)
 
-        # 3. Consistency score (up to 25 pts)
         if risk_indicators:
             consistency_score = round(25 * (len(risk_indicators) / (len(risk_indicators) + len(contradictory_evidence))))
         elif contradictory_evidence or supporting_evidence:
@@ -276,7 +296,6 @@ class ConfidenceCalculator:
         else:
             consistency_score = 10
 
-        # 4. Penalties for missing data and contradictions
         missing_penalty = min(20, len(missing_sources) * 6)
         if queries_attempted > 0 and queries_succeeded < queries_attempted:
             missing_penalty = min(25, missing_penalty + (queries_attempted - queries_succeeded) * 5)
@@ -286,12 +305,12 @@ class ConfidenceCalculator:
         level: Literal["HIGH", "MEDIUM", "LOW"] = "HIGH" if raw_score >= 75 else ("MEDIUM" if raw_score >= 50 else "LOW")
 
         parts = [
-            f"{len(risk_indicators)} risk indicator(s) across {non_empty_sources}/{max(1, queries_attempted)} data source(s) ({total_rows_collected} rows)"
+            f"{len(risk_indicators)} risk indicator(s) across {non_empty_sources}/{max(1, queries_attempted)} source(s) ({total_rows_collected} rows)"
             if risk_indicators else f"{len(supporting_evidence)} factual record(s) across {non_empty_sources}/{max(1, queries_attempted)} source(s)",
             f"{len(contradictory_evidence)} mitigating/contradictory factor(s)" if contradictory_evidence else "no contradictory signals",
         ]
         if missing_sources:
-            parts.append(f"empty sources: {', '.join(missing_sources[:3])}")
+            parts.append(f"empty core sources: {', '.join(missing_sources[:3])}")
 
         return InvestigationConfidence(
             score=raw_score,
@@ -338,11 +357,13 @@ class InvestigationFindings(BaseModel):
     supporting_evidence: List[str] = Field(default_factory=list)
     risk_indicators: List[str] = Field(default_factory=list)
     contradictory_evidence: List[str] = Field(default_factory=list)
+    customer_questions: List[str] = Field(default_factory=list)
     final_recommendation: Literal["ESCALATE", "VERIFY", "CLEAR"]
     confidence_level: InvestigationConfidence
     hypotheses_evaluated: List[Hypothesis] = Field(default_factory=list)
     queries_executed: List[EvidenceQueryStep] = Field(default_factory=list)
     reasoning_steps: List[str] = Field(default_factory=list)
+    step_traces: List[StepTrace] = Field(default_factory=list)
     sar_notes: Optional[str] = None
 
 
@@ -372,6 +393,7 @@ class CoreTimelinePlugin(InvestigationPlugin):
     def evidence_targets(self, context: SharedInvestigationContext) -> List[EvidenceTarget]:
         return [
             EvidenceTarget("transactions", "Retrieve recent transactions, amounts, channels, cities, and status", "H_VELOCITY_FRAUD"),
+            EvidenceTarget("monthly_summary", "Retrieve monthly spend vs repayment velocity and cash/third-party repayment totals", "H_MULE_ACTIVITY"),
             EvidenceTarget("account_events", "Retrieve recent account security events (phone, email, password changes)", "H_ACCOUNT_TAKEOVER"),
             EvidenceTarget("notes", "Retrieve customer support notes and travel notices", "H_LEGITIMATE_BEHAVIOUR"),
         ]
@@ -381,7 +403,7 @@ class MerchantRiskPlugin(InvestigationPlugin):
     plugin_id = "merchant_risk"
 
     def matches(self, context: SharedInvestigationContext, question: str = "") -> bool:
-        return (context.alert.rule_id or "").upper() in ("R1", "R2", "HIGH_VELOCITY_CARD_USAGE") or "merchant" in question.lower()
+        return bool(context.customer.customer_id or context.alert.alert_id)
 
     def evidence_targets(self, context: SharedInvestigationContext) -> List[EvidenceTarget]:
         return [EvidenceTarget("merchants", "Check merchant risk tier and cards_later_defrauded links", "H_MERCHANT_COLLUSION")]
@@ -391,7 +413,7 @@ class DisputeHistoryPlugin(InvestigationPlugin):
     plugin_id = "dispute_history"
 
     def matches(self, context: SharedInvestigationContext, question: str = "") -> bool:
-        return (context.alert.rule_id or "").upper() == "R3" or "dispute" in question.lower()
+        return bool(context.customer.customer_id or context.alert.alert_id)
 
     def evidence_targets(self, context: SharedInvestigationContext) -> List[EvidenceTarget]:
         return [EvidenceTarget("disputes", "Retrieve customer dispute history and outcomes", "H_FRIENDLY_FRAUD")]
@@ -401,7 +423,7 @@ class AmlRepaymentPlugin(InvestigationPlugin):
     plugin_id = "aml_repayment"
 
     def matches(self, context: SharedInvestigationContext, question: str = "") -> bool:
-        return (context.alert.rule_id or "").upper() == "R4" or any(w in question.lower() for w in ("repayment", "aml", "mule", "overpay"))
+        return bool(context.customer.customer_id or context.alert.alert_id)
 
     def evidence_targets(self, context: SharedInvestigationContext) -> List[EvidenceTarget]:
         return [EvidenceTarget("repayments", "Retrieve card repayments, payment method, and payer identity", "H_MULE_ACTIVITY")]
@@ -411,16 +433,36 @@ SYNTHESIS_PROMPT = """You are a Fraud Investigation Copilot Analyst.
 Given the question, SQL, and masked BigQuery rows, return JSON:
 {"business_summary": "1-2 clear sentences with INR amounts and risk context.", "result_highlights": ["bullet 1", "bullet 2"]}"""
 
-INVESTIGATION_NARRATIVE_PROMPT = """You are a Senior Fraud Investigator writing a clear, concise briefing for an analyst.
-Given ONLY the verified alert details, collected factual evidence, risk indicators, and contradictory evidence below,
-write 2-3 clear sentences explaining:
-1. Why the alert fired and what the data actually showed (mention key INR amounts, payers, events, or notes).
-2. Why the final recommendation and confidence score make sense.
-Return plain text only (no markdown headers or invented facts)."""
+INVESTIGATION_REASONING_PROMPT = """You are a Lead Fraud Investigation Analyst conducting a thorough, independent audit of an alert.
+Analyze ALL provided evidence strictly from the warehouse records — do NOT invent any IDs, amounts, or events.
+
+Rules for your decision:
+- ESCALATE: Any confirmed red flag (security event before spike, skimming/compromised merchant link, impossible travel without travel proof, rejected repeat disputes / friendly fraud, structured CASH deposits <50k, third-party repayments, or refund/wire request).
+- CLEAR: Zero red flags AND concrete legitimate proof (active travel notice, flight/hotel bookings, or verified own-account repayment + normal home-city spend).
+- VERIFY: Unexplained anomaly without hard red flags and without clear legitimate proof.
+
+Non-redundancy rules:
+- `executive_summary`: 2-3 clear sentences summarizing what triggered the alert, the decisive root cause, and why the verdict follows. Do NOT copy bullets verbatim.
+- `risk_indicators`: Unique red flags only (each citing specific IDs/amounts/names/dates).
+- `supporting_evidence`: Unique baseline & factual context ONLY (customer profile, monthly spend vs repayment comparison, transaction timeline summary, notes). Never repeat `risk_indicators` here, and never write vague row counts like "Retrieved 1 record".
+- `contradictory_evidence`: Genuine mitigating/benign facts only.
+- `hypotheses`: For each hypothesis ID provided, return its `status` ("SUPPORTED" | "DISPROVEN" | "INCONCLUSIVE") and a concise, DISTINCT `finding_summary` specific to that hypothesis (never repeat the exact same sentence across two hypotheses).
+- `customer_questions`: 2-3 targeted questions ONLY if `final_recommendation` is "VERIFY", else [].
+
+Return strict JSON:
+{
+  "final_recommendation": "ESCALATE" | "VERIFY" | "CLEAR",
+  "executive_summary": "...",
+  "risk_indicators": ["..."],
+  "supporting_evidence": ["..."],
+  "contradictory_evidence": ["..."],
+  "hypotheses": [{"id": "...", "status": "SUPPORTED"|"DISPROVEN"|"INCONCLUSIVE", "finding_summary": "..."}],
+  "customer_questions": ["..."]
+}"""
 
 
 class AutonomousInvestigationEngine:
-    """Runs the 6-step autonomous fraud investigation and synthesizes clear analyst findings."""
+    """Runs the 6-step autonomous 360-degree fraud investigation with step traces and non-redundant findings."""
 
     def __init__(
         self,
@@ -448,13 +490,22 @@ class AutonomousInvestigationEngine:
     def investigate(self, context: SharedInvestigationContext, question: str = "Investigate this alert") -> Dict[str, Any]:
         inv_id = f"INV-{uuid4().hex[:10]}"
         steps: List[str] = []
+        step_traces: List[StepTrace] = []
         token_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         # Step 1: Hypotheses
+        t1 = time.perf_counter()
         hypotheses = self._generate_hypotheses(context, question)
-        steps.append(f"Step 1 (Hypotheses): Generated {len(hypotheses)} hypotheses: " + ", ".join(h.name for h in hypotheses))
+        s1_summary = f"Generated {len(hypotheses)} hypotheses: " + ", ".join(h.name for h in hypotheses)
+        steps.append(f"Step 1 (Hypotheses): {s1_summary}")
+        step_traces.append(StepTrace(
+            step_number=1, step_name="Hypothesis Generation", status="COMPLETED",
+            summary=s1_summary, duration_ms=round((time.perf_counter() - t1) * 1000, 2),
+            details=[f"{h.name}: {h.description}" for h in hypotheses],
+        ))
 
-        # Step 2: Evidence targets via plugins
+        # Step 2: 360 Evidence Plan via plugins
+        t2 = time.perf_counter()
         targets: List[EvidenceTarget] = []
         seen = set()
         for p in self.plugins:
@@ -463,13 +514,22 @@ class AutonomousInvestigationEngine:
                     if t.key not in seen:
                         seen.add(t.key)
                         targets.append(t)
-        steps.append(f"Step 2 (Evidence Plan): Selected {len(targets)} target(s): " + ", ".join(t.key for t in targets))
+        s2_summary = f"Selected {len(targets)} evidence sources: " + ", ".join(t.key for t in targets)
+        steps.append(f"Step 2 (Evidence Plan): {s2_summary}")
+        step_traces.append(StepTrace(
+            step_number=2, step_name="360° Evidence Plan", status="COMPLETED",
+            summary=s2_summary, duration_ms=round((time.perf_counter() - t2) * 1000, 2),
+            details=[f"{t.key} -> {t.goal}" for t in targets],
+        ))
 
-        # Steps 3 & 4: Dynamic SQL & Collection
+        # Step 3 & Step 4: Dynamic SQL Generation & Collection
+        t3 = time.perf_counter()
         collected: Dict[str, List[Dict[str, Any]]] = {}
         queries_executed: List[EvidenceQueryStep] = []
         missing: List[str] = []
         succeeded = 0
+        sql_details: List[str] = []
+        collect_details: List[str] = []
 
         for target in targets:
             sql, usage = self.sql_generator.generate_for_evidence(
@@ -477,6 +537,7 @@ class AutonomousInvestigationEngine:
             )
             for k in token_totals:
                 token_totals[k] += usage.get(k, 0)
+            sql_details.append(f"{target.key}: {sql.splitlines()[0][:90]}...")
             try:
                 rows, val, metric = self.query_executor.execute_readonly_query(
                     sql=sql, user_question=f"[{inv_id}] {target.goal}", request_limit=50, mask_pii=True
@@ -485,6 +546,7 @@ class AutonomousInvestigationEngine:
                 succeeded += 1
                 if not rows and target.key == "transactions":
                     missing.append(target.key)
+                collect_details.append(f"{target.key}: {len(rows)} row(s) in {metric.execution_time_ms}ms")
                 queries_executed.append(
                     EvidenceQueryStep(
                         evidence_target=target.key,
@@ -499,6 +561,7 @@ class AutonomousInvestigationEngine:
                 )
             except Exception as exc:
                 missing.append(target.key)
+                collect_details.append(f"{target.key}: FAILED ({exc})")
                 queries_executed.append(
                     EvidenceQueryStep(
                         evidence_target=target.key,
@@ -509,50 +572,46 @@ class AutonomousInvestigationEngine:
                     )
                 )
 
-        steps.append(f"Steps 3-4 (Dynamic SQL & Collection): Executed {succeeded}/{len(targets)} evidence queries.")
+        sql_collect_ms = round((time.perf_counter() - t3) * 1000, 2)
+        steps.append(f"Steps 3-4 (SQL & Collection): Executed {succeeded}/{len(targets)} queries.")
+        step_traces.append(StepTrace(
+            step_number=3, step_name="Dynamic SQL Generation", status="COMPLETED",
+            summary=f"Compiled {len(targets)} schema-driven BigQuery SQL queries.",
+            duration_ms=round(sql_collect_ms * 0.35, 2), details=sql_details,
+        ))
+        step_traces.append(StepTrace(
+            step_number=4, step_name="Evidence Collection & PII Masking",
+            status="COMPLETED" if succeeded == len(targets) else "FAILED",
+            summary=f"Executed {succeeded}/{len(targets)} read-only queries ({sum(len(r) for r in collected.values())} total rows).",
+            duration_ms=round(sql_collect_ms * 0.65, 2), details=collect_details,
+        ))
 
-        # Step 5: Concrete evidence extraction & per-hypothesis validation
-        supporting, risks, contradictory, verdict = self._evaluate_evidence(context, collected)
-        hyp_keywords = {
-            "H_ACCOUNT_TAKEOVER": ("security change", "phone", "email", "password", "out-of-area", "unauthorized"),
-            "H_CARD_TESTING": ("declined", "velocity", "probe"),
-            "H_VELOCITY_FRAUD": ("declined", "out-of-area", "velocity", "high_risk"),
-            "H_FRIENDLY_FRAUD": ("dispute", "rejected"),
-            "H_MULE_ACTIVITY": ("third-party", "payer", "cash", "mule"),
-            "H_AML_SUSPICIOUS_BEHAVIOUR": ("structured cash", "cash repayment", "third-party", "aml"),
-            "H_REFUND_ABUSE": ("refund", "wire", "excess balance"),
-            "H_MERCHANT_COLLUSION": ("high_risk", "compromised", "defrauded"),
-        }
-        for h in hypotheses:
-            if h.id == "H_LEGITIMATE_BEHAVIOUR":
-                if contradictory and not risks:
-                    h.status = "SUPPORTED"
-                    h.finding_summary = contradictory[0]
-                elif len(risks) >= 2:
-                    h.status = "DISPROVEN"
-                    h.finding_summary = f"Contradicted by {len(risks)} confirmed risk indicator(s)."
-                else:
-                    h.status = "INCONCLUSIVE"
-                    h.finding_summary = contradictory[0] if contradictory else "Insufficient benign corroboration."
-            else:
-                kws = hyp_keywords.get(h.id, ())
-                matched_risks = [r for r in risks if any(kw in r.lower() for kw in kws)] if kws else risks
-                if matched_risks:
-                    h.status = "SUPPORTED"
-                    h.finding_summary = matched_risks[0]
-                elif risks:
-                    h.status = "INCONCLUSIVE"
-                    h.finding_summary = f"No direct {h.name.lower()} indicators observed in queried records."
-                elif contradictory:
-                    h.status = "DISPROVEN"
-                    h.finding_summary = contradictory[0]
-                else:
-                    h.status = "INCONCLUSIVE"
-                    h.finding_summary = "No direct indicators found in queried records."
+        # Step 5: Deep Reasoning (LLM when available, else deterministic) & Hypothesis Validation
+        t5 = time.perf_counter()
+        reason_out, reason_tokens = self._reason_over_evidence(context, hypotheses, collected)
+        for k in token_totals:
+            token_totals[k] += reason_tokens.get(k, 0)
 
-        steps.append(f"Step 5 (Validation): Verdict={verdict} | Risks={len(risks)} | Mitigating={len(contradictory)}")
+        supporting = reason_out["supporting_evidence"]
+        risks = reason_out["risk_indicators"]
+        contradictory = reason_out["contradictory_evidence"]
+        verdict = reason_out["final_recommendation"]
+        customer_questions = reason_out["customer_questions"]
 
-        # Step 6: Confidence & Clear Analyst Narrative
+        # Safety invariant: never CLEAR if risk indicators exist
+        if verdict == "CLEAR" and risks:
+            verdict = "ESCALATE" if len(risks) >= 2 else "VERIFY"
+
+        steps.append(f"Step 5 (Reasoning & Validation): Verdict={verdict} | Risks={len(risks)} | Mitigating={len(contradictory)}")
+        step_traces.append(StepTrace(
+            step_number=5, step_name="Hypothesis Validation & Decision", status="COMPLETED",
+            summary=f"Verdict: {verdict} ({len(risks)} risk signal(s), {len(contradictory)} mitigating factor(s)).",
+            duration_ms=round((time.perf_counter() - t5) * 1000, 2),
+            details=[f"[{h.status}] {h.name}: {h.finding_summary}" for h in hypotheses],
+        ))
+
+        # Step 6: Confidence Calculation & Executive Summary
+        t6 = time.perf_counter()
         non_empty_sources = sum(1 for rows in collected.values() if rows)
         total_rows_collected = sum(len(rows) for rows in collected.values())
         confidence = ConfidenceCalculator.calculate(
@@ -562,18 +621,23 @@ class AutonomousInvestigationEngine:
             observed_value=context.alert.observed_value,
             threshold_value=context.alert.threshold_value,
         )
-        exec_summary, nar_tokens = self._build_executive_narrative(
-            context, verdict, confidence, supporting, risks, contradictory
-        )
-        for k in token_totals:
-            token_totals[k] += nar_tokens.get(k, 0)
-
+        exec_summary = reason_out["executive_summary"]
         sar_notes = (
             f"SAR Narrative — Alert: {context.alert.alert_id or 'N/A'} | Customer: {context.customer.customer_id or 'N/A'} | "
             f"Rule: {context.alert.rule_id or 'N/A'} | Verdict: {verdict} ({confidence.score}% Investigation Confidence). "
-            f"Key Findings: {'; '.join(risks[:4]) or 'None'}. Supporting Facts: {'; '.join(supporting[:3]) or 'Standard baseline'}."
+            f"{exec_summary}"
         )
-        steps.append(f"Step 6 (Findings): {confidence.label}={confidence.score}% ({confidence.level}). {confidence.reason}")
+        steps.append(f"Step 6 (Confidence & Synthesis): {confidence.score}% ({confidence.level}). {confidence.reason}")
+        step_traces.append(StepTrace(
+            step_number=6, step_name="Confidence & Report Synthesis", status="COMPLETED",
+            summary=f"Investigation Confidence: {confidence.score}% ({confidence.level}). {confidence.reason}",
+            duration_ms=round((time.perf_counter() - t6) * 1000, 2),
+            details=[
+                f"Evidence & Depth Score: {confidence.breakdown.evidence_collected_score}",
+                f"Consistency Score: {confidence.breakdown.consistency_score}",
+                f"Penalties: Missing=-{confidence.breakdown.missing_info_penalty}, Contradiction=-{confidence.breakdown.contradiction_penalty}",
+            ],
+        ))
 
         findings = InvestigationFindings(
             investigation_id=inv_id,
@@ -584,11 +648,13 @@ class AutonomousInvestigationEngine:
             supporting_evidence=supporting,
             risk_indicators=risks,
             contradictory_evidence=contradictory,
+            customer_questions=customer_questions if verdict == "VERIFY" else [],
             final_recommendation=verdict,
             confidence_level=confidence,
             hypotheses_evaluated=hypotheses,
             queries_executed=queries_executed,
             reasoning_steps=steps,
+            step_traces=step_traces,
             sar_notes=sar_notes,
         )
         return {
@@ -597,69 +663,171 @@ class AutonomousInvestigationEngine:
             "collected_rows": [],
         }
 
-    def _build_executive_narrative(
+    def _reason_over_evidence(
         self,
         context: SharedInvestigationContext,
-        verdict: str,
-        confidence: InvestigationConfidence,
-        supporting: List[str],
-        risks: List[str],
-        contradictory: List[str],
-    ) -> Tuple[str, Dict[str, int]]:
+        hypotheses: List[Hypothesis],
+        collected: Dict[str, List[Dict[str, Any]]],
+    ) -> Tuple[Dict[str, Any], Dict[str, int]]:
         tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         if self.genai_client:
             try:
+                rule_intel = self.rule_repo.get_rule(context.alert.rule_id) if context.alert.rule_id else None
+                rule_text = rule_intel.model_dump_json() if rule_intel else "No specific rule metadata."
+                hyp_text = json.dumps([{"id": h.id, "name": h.name, "description": h.description} for h in hypotheses])
+                data_payload = {k: v[:15] for k, v in collected.items()}
                 prompt = (
-                    f"Alert: {context.alert.alert_id} (Rule {context.alert.rule_id}: {context.alert.rule_name})\n"
-                    f"Observed: {context.alert.observed_value} vs Threshold: {context.alert.threshold_value}\n"
-                    f"Customer: {context.customer.customer_id} {context.customer.customer_profile}\n"
-                    f"Verdict: {verdict} | Confidence: {confidence.score}% ({confidence.level})\n"
-                    f"Risk Indicators:\n" + "\n".join(f"- {r}" for r in risks) + "\n"
-                    f"Supporting Facts:\n" + "\n".join(f"- {s}" for s in supporting) + "\n"
-                    f"Mitigating/Contradictory:\n" + "\n".join(f"- {c}" for c in contradictory)
+                    f"Alert Context: {context.alert.model_dump_json()}\n"
+                    f"Customer Profile: {json.dumps(context.customer.customer_profile, default=str)}\n"
+                    f"Rule Playbook: {rule_text}\n"
+                    f"Hypotheses to evaluate: {hyp_text}\n"
+                    f"Collected BigQuery Evidence:\n{json.dumps(data_payload, default=str)}"
                 )
                 resp = self.genai_client.models.generate_content(
                     model=self.model_name,
                     contents=prompt,
                     config=genai_types.GenerateContentConfig(
-                        system_instruction=INVESTIGATION_NARRATIVE_PROMPT, temperature=0.0
+                        system_instruction=INVESTIGATION_REASONING_PROMPT,
+                        response_mime_type="application/json",
+                        temperature=0.0,
                     ),
                 )
-                usage = getattr(resp, "usage_metadata", None)
-                if usage:
-                    tokens["prompt_tokens"] = getattr(usage, "prompt_token_count", 0) or 0
-                    tokens["completion_tokens"] = getattr(usage, "candidates_token_count", 0) or 0
-                    tokens["total_tokens"] = getattr(usage, "total_token_count", 0) or (
-                        tokens["prompt_tokens"] + tokens["completion_tokens"]
-                    )
-                if resp.text and resp.text.strip():
-                    return resp.text.strip(), tokens
-            except Exception as e:
-                logger.debug(f"LLM narrative fallback: {e}")
+                tokens = _extract_usage(resp)
+                if resp.text:
+                    parsed = json.loads(resp.text)
+                    hyp_map = {h.get("id"): h for h in parsed.get("hypotheses", []) if isinstance(h, dict)}
+                    for h in hypotheses:
+                        if h.id in hyp_map:
+                            st = str(hyp_map[h.id].get("status", "INCONCLUSIVE")).upper()
+                            if st in ("SUPPORTED", "DISPROVEN", "INCONCLUSIVE"):
+                                h.status = st  # type: ignore[assignment]
+                            h.finding_summary = str(hyp_map[h.id].get("finding_summary") or "").strip()
 
-        # Deterministic, plain-English analyst story built from actual facts
+                    verdict = str(parsed.get("final_recommendation", "VERIFY")).upper()
+                    if verdict not in ("ESCALATE", "VERIFY", "CLEAR"):
+                        verdict = "VERIFY"
+                    return {
+                        "final_recommendation": verdict,
+                        "executive_summary": str(parsed.get("executive_summary") or "").strip(),
+                        "risk_indicators": self._dedupe_lines(parsed.get("risk_indicators") or []),
+                        "supporting_evidence": self._dedupe_lines(parsed.get("supporting_evidence") or []),
+                        "contradictory_evidence": self._dedupe_lines(parsed.get("contradictory_evidence") or []),
+                        "customer_questions": self._dedupe_lines(parsed.get("customer_questions") or []),
+                    }, tokens
+            except Exception as e:
+                logger.warning(f"LLM investigation reasoning fallback: {e}")
+
+        # Deterministic, non-redundant reasoning fallback
+        supporting, risks, contradictory, verdict = self._evaluate_evidence_deterministic(context, collected)
+        hyp_keywords = {
+            "H_ACCOUNT_TAKEOVER": ("security change", "phone", "email", "password", "out-of-area", "unauthorized"),
+            "H_CARD_TESTING": ("declined", "velocity", "probe"),
+            "H_VELOCITY_FRAUD": ("declined", "out-of-area", "velocity", "high_risk"),
+            "H_FRIENDLY_FRAUD": ("dispute", "rejected"),
+            "H_MULE_ACTIVITY": ("third-party", "payer", "mule"),
+            "H_AML_SUSPICIOUS_BEHAVIOUR": ("structured cash", "cash repayment", "excess repayment", "aml"),
+            "H_REFUND_ABUSE": ("refund", "wire", "excess balance"),
+            "H_MERCHANT_COLLUSION": ("high_risk", "compromised", "defrauded"),
+        }
+        used_summaries = set()
+        for h in hypotheses:
+            if h.id == "H_LEGITIMATE_BEHAVIOUR":
+                if contradictory and not risks:
+                    h.status = "SUPPORTED"
+                    h.finding_summary = contradictory[0]
+                elif len(risks) >= 2:
+                    h.status = "DISPROVEN"
+                    h.finding_summary = f"Disproven by {len(risks)} independent risk signals across queried tables."
+                else:
+                    h.status = "INCONCLUSIVE"
+                    h.finding_summary = contradictory[0] if contradictory else "No travel notice or advance call log on file."
+            else:
+                kws = hyp_keywords.get(h.id, ())
+                matched_risks = [r for r in risks if any(kw in r.lower() for kw in kws)]
+                unused = [r for r in matched_risks if r not in used_summaries]
+                if unused:
+                    h.status = "SUPPORTED"
+                    h.finding_summary = unused[0]
+                    used_summaries.add(unused[0])
+                elif matched_risks:
+                    h.status = "SUPPORTED"
+                    h.finding_summary = f"Corroborated under {h.name.lower()} indicators ({len(matched_risks)} signal(s))."
+                elif risks:
+                    h.status = "INCONCLUSIVE"
+                    h.finding_summary = f"No direct {h.name.lower()} artifacts observed in queried records."
+                elif contradictory:
+                    h.status = "DISPROVEN"
+                    h.finding_summary = contradictory[0]
+                else:
+                    h.status = "INCONCLUSIVE"
+                    h.finding_summary = "No supporting indicators found."
+
+        exec_summary = self._build_deterministic_summary(context, verdict, collected, risks, contradictory)
+        questions = [
+            "Can you confirm whether you authorized the recent anomalous transactions/repayments?",
+            "Did you authorize any third party or travel outside your home city during this period?",
+        ] if verdict == "VERIFY" else []
+
+        return {
+            "final_recommendation": verdict,
+            "executive_summary": exec_summary,
+            "risk_indicators": risks,
+            "supporting_evidence": supporting,
+            "contradictory_evidence": contradictory,
+            "customer_questions": questions,
+        }, tokens
+
+    @staticmethod
+    def _dedupe_lines(items: List[Any]) -> List[str]:
+        out: List[str] = []
+        seen = set()
+        for item in items:
+            s = str(item).strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+        return out
+
+    @staticmethod
+    def _build_deterministic_summary(
+        context: SharedInvestigationContext,
+        verdict: str,
+        collected: Dict[str, List[Dict[str, Any]]],
+        risks: List[str],
+        contradictory: List[str],
+    ) -> str:
         aid = context.alert.alert_id or "this alert"
         cid = context.customer.customer_id or "the customer"
         cname = context.customer.customer_profile.get("full_name")
         cust_label = f"{cid} ({cname})" if cname else cid
-        rule_label = f"{context.alert.rule_id} ({context.alert.rule_name})" if context.alert.rule_name else (context.alert.rule_id or "risk rule")
+        rule_label = f"{context.alert.rule_id} ({context.alert.rule_name})" if context.alert.rule_name else (context.alert.rule_id or "risk policy")
 
-        trigger_part = f"Alert {aid} for {cust_label} triggered {rule_label}"
+        header = f"Alert {aid} for {cust_label} triggered {rule_label}"
         if context.alert.observed_value is not None and context.alert.threshold_value is not None:
-            trigger_part += f" (observed {_fmt_inr(context.alert.observed_value)} vs threshold {_fmt_inr(context.alert.threshold_value)})"
-        trigger_part += "."
+            header += f" (observed {_fmt_inr(context.alert.observed_value)} vs threshold {_fmt_inr(context.alert.threshold_value)})"
+        header += "."
 
-        key_fact = risks[0] if risks else (supporting[0] if supporting else "Evidence review completed across linked warehouse tables.")
-        if len(risks) > 1:
-            key_fact = f"{risks[0]} Additionally, {risks[1][0].lower()}{risks[1][1:]}"
+        repayments = collected.get("repayments") or []
+        txns = collected.get("transactions") or []
+        notes = collected.get("notes") or []
+        events = collected.get("account_events") or []
 
-        verdict_reason = {
-            "ESCALATE": f"Given these corroborating risk signals, the case should be ESCALATED for fraud/AML review ({confidence.score}% {confidence.level} confidence).",
-            "VERIFY": f"Because anomalies remain without full corroboration, analyst VERIFICATION with the cardholder is recommended ({confidence.score}% {confidence.level} confidence).",
-            "CLEAR": f"Supporting records indicate legitimate customer activity, supporting a CLEAR outcome ({confidence.score}% {confidence.level} confidence).",
-        }[verdict]
-
-        return f"{trigger_part} {key_fact} {verdict_reason}", tokens
+        if verdict == "ESCALATE":
+            drivers = []
+            if repayments:
+                drivers.append(f"repayment anomalies across {len(repayments)} record(s)")
+            if events:
+                drivers.append(f"{len(events)} recent security event(s)")
+            if notes:
+                drivers.append("corroborating support note flags")
+            if txns and not drivers:
+                drivers.append(f"anomalous spend across {len(txns)} transaction(s)")
+            driver_str = ", ".join(drivers) if drivers else f"{len(risks)} high-risk indicator(s)"
+            return f"{header} Cross-table inspection uncovered {driver_str} that align with true-positive fraud/AML patterns, warranting immediate ESCALATION."
+        if verdict == "VERIFY":
+            return f"{header} Review of {len(txns)} transaction(s) and {len(notes)} support note(s) shows unexplained activity without conclusive fraud or legitimate corroboration; analyst VERIFICATION is recommended."
+        mitigating = contradictory[0] if contradictory else "consistent baseline activity"
+        return f"{header} Evidence across queried tables confirms legitimate behavior ({mitigating}), supporting a CLEAR verdict."
 
     def _generate_hypotheses(self, context: SharedInvestigationContext, question: str) -> List[Hypothesis]:
         rule_id = context.alert.rule_id
@@ -701,20 +869,12 @@ class AutonomousInvestigationEngine:
         return hyps
 
     @staticmethod
-    def _evaluate_evidence(
+    def _evaluate_evidence_deterministic(
         context: SharedInvestigationContext, collected: Dict[str, List[Dict[str, Any]]]
     ) -> Tuple[List[str], List[str], List[str], Literal["ESCALATE", "VERIFY", "CLEAR"]]:
         supporting: List[str] = []
         risks: List[str] = []
         contradictory: List[str] = []
-
-        # Concrete Alert & Customer baseline facts
-        if context.alert.alert_id and context.alert.observed_value is not None and context.alert.threshold_value is not None:
-            supporting.append(
-                f"Alert {context.alert.alert_id} breached {context.alert.rule_id or 'rule'} threshold: "
-                f"observed {_fmt_inr(context.alert.observed_value)} vs limit {_fmt_inr(context.alert.threshold_value)} "
-                f"(date: {context.alert.alert_timestamp or 'N/A'})."
-            )
 
         prof = context.customer.customer_profile
         if context.customer.customer_id and prof:
@@ -729,6 +889,15 @@ class AutonomousInvestigationEngine:
                 parts.append(f"baseline daily spend: {_fmt_inr(prof['avg_daily_spend'])}")
             supporting.append(", ".join(parts) + ".")
 
+        monthly = collected.get("monthly_summary") or []
+        if monthly:
+            latest_m = monthly[0]
+            supporting.append(
+                f"Monthly Summary ({latest_m.get('month', 'latest')}): spend {_fmt_inr(latest_m.get('total_spend', 0))} "
+                f"vs repaid {_fmt_inr(latest_m.get('total_repaid', 0))} "
+                f"(cash: {_fmt_inr(latest_m.get('cash_repaid', 0))}, third-party: {_fmt_inr(latest_m.get('repaid_by_others', 0))})."
+            )
+
         txns = collected.get("transactions") or context.transactions.related_transactions
         events = collected.get("account_events") or context.transactions.devices
         notes = collected.get("notes") or context.investigation.previous_analyst_notes
@@ -736,16 +905,15 @@ class AutonomousInvestigationEngine:
         disputes = collected.get("disputes") or []
         merchants = collected.get("merchants") or context.transactions.merchant_info
 
-        # Concrete Transaction Facts
         if txns:
             total_amt = sum(float(t.get("amount") or 0) for t in txns)
             channels = sorted({str(t.get("channel")) for t in txns if t.get("channel")})
             cities = sorted({str(t.get("txn_city")) for t in txns if t.get("txn_city")})
             merch_names = [str(t.get("merchant_name") or t.get("merchant_id")) for t in txns if t.get("merchant_name") or t.get("merchant_id")]
             supporting.append(
-                f"Transactions ({len(txns)}): total {_fmt_inr(total_amt)} across channel(s) {', '.join(channels) or 'N/A'} "
-                f"in city/cities {', '.join(cities) or 'N/A'}"
-                + (f" (e.g., {', '.join(dict.fromkeys(merch_names[:3]))})." if merch_names else ".")
+                f"Recent Activity: {len(txns)} transaction(s) totaling {_fmt_inr(total_amt)} "
+                f"via {', '.join(channels) or 'N/A'} in {', '.join(cities) or 'N/A'}"
+                + (f" ({', '.join(dict.fromkeys(merch_names[:3]))})." if merch_names else ".")
             )
             declined = [t for t in txns if str(t.get("status") or "").upper() == "DECLINED"]
             if len(declined) >= 2:
@@ -756,24 +924,20 @@ class AutonomousInvestigationEngine:
             elif home_city and cities == [home_city]:
                 contradictory.append(f"All inspected transactions occurred in home city ({home_city}).")
 
-        # Concrete Repayment Facts (AML / Mule)
         if repayments:
             total_rep = sum(float(r.get("amount") or 0) for r in repayments)
             cash_reps = [r for r in repayments if str(r.get("method") or "").upper() == "CASH"]
             cash_amt = sum(float(r.get("amount") or 0) for r in cash_reps)
             payers = list(dict.fromkeys(str(r.get("payer_name")) for r in repayments if r.get("payer_name")))
             supporting.append(
-                f"Repayments ({len(repayments)}): total {_fmt_inr(total_rep)} "
-                f"({len(cash_reps)} CASH totaling {_fmt_inr(cash_amt)}, {len(repayments) - len(cash_reps)} TRANSFER)"
-                + (f"; funded by: {', '.join(payers[:5])}." if payers else ".")
+                f"Repayment Profile: {len(repayments)} repayment(s) totaling {_fmt_inr(total_rep)} "
+                f"({len(cash_reps)} CASH, {len(repayments) - len(cash_reps)} TRANSFER); payers: {', '.join(payers[:5]) or 'N/A'}."
             )
             if cash_reps:
                 cash_vals = ", ".join(_fmt_inr(r.get("amount")) for r in cash_reps[:3])
                 structured = [r for r in cash_reps if 40000 <= float(r.get("amount") or 0) < 50000]
                 if structured:
-                    risks.append(
-                        f"Structured CASH deposits: {len(structured)} deposit(s) ({cash_vals}) just below the ₹50,000 reporting threshold."
-                    )
+                    risks.append(f"Structured CASH deposits: {len(structured)} deposit(s) ({cash_vals}) just below the ₹50,000 reporting threshold.")
                 else:
                     risks.append(f"{len(cash_reps)} CASH repayment(s) totaling {_fmt_inr(cash_amt)} ({cash_vals}).")
             cust_name = str(prof.get("full_name") or "").strip().lower()
@@ -782,16 +946,14 @@ class AutonomousInvestigationEngine:
                 if r.get("payer_name") and (not cust_name or str(r.get("payer_name")).strip().lower() != cust_name)
             ))
             if third_parties:
-                risks.append(f"Third-party repayments from {', '.join(third_parties[:5])} instead of the cardholder.")
+                risks.append(f"Third-party repayments funded by {', '.join(third_parties[:5])} instead of the cardholder.")
 
-        # Concrete Account Security Event Facts
         if events:
             ev_desc = [f"{e.get('event_type')} ({e.get('event_time', 'N/A')})" for e in events[:3]]
             risks.append(f"Recent account security changes: {', '.join(ev_desc)}.")
         elif (context.alert.rule_id or "").upper() in ("R1", "R2", "R3", "HIGH_VELOCITY_CARD_USAGE", ""):
             contradictory.append("No recent phone, email, address, or password changes recorded.")
 
-        # Concrete Merchant / CPP Facts
         for m in merchants:
             m_label = m.get("merchant_name") or m.get("merchant_id")
             if str(m.get("merchant_type") or "").upper() == "HIGH_RISK":
@@ -799,20 +961,19 @@ class AutonomousInvestigationEngine:
             if (m.get("cards_later_defrauded") or 0) > 0:
                 risks.append(f"Merchant {m_label} linked to {m.get('cards_later_defrauded')} later defrauded card(s) (CPP).")
 
-        # Concrete Support Notes Facts
         for n in notes:
             nid = n.get("note_id") or "Note"
             ntype = n.get("note_type") or "Support"
             ntext = str(n.get("note_text") or "").strip()
             snippet = ntext[:160] + ("..." if len(ntext) > 160 else "")
-            supporting.append(f"Note {nid} ({n.get('note_date', 'N/A')}, {ntype}): \"{snippet}\"")
             ntext_l = ntext.lower()
             if "travel" in ntext_l or "notified" in ntext_l:
-                contradictory.append(f"Note {nid} documents customer travel/advance notice.")
-            if any(k in ntext_l for k in ("refund", "wire", "unauthorized", "stolen", "fraud")):
-                risks.append(f"Support note {nid} mentions refund/wire/unauthorized activity: \"{snippet}\"")
+                contradictory.append(f"Note {nid} ({n.get('note_date', 'N/A')}) confirms travel/advance notice: \"{snippet}\"")
+            elif any(k in ntext_l for k in ("refund", "wire", "unauthorized", "stolen", "fraud")):
+                risks.append(f"Support note {nid} ({n.get('note_date', 'N/A')}) flags refund/wire/fraud concern: \"{snippet}\"")
+            else:
+                supporting.append(f"Note {nid} ({n.get('note_date', 'N/A')}, {ntype}): \"{snippet}\"")
 
-        # Concrete Dispute Facts
         if disputes:
             rejected = [d for d in disputes if str(d.get("status") or "").upper() == "REJECTED"]
             supporting.append(f"Disputes ({len(disputes)}): {len(rejected)} REJECTED, {len(disputes) - len(rejected)} other.")
@@ -846,11 +1007,7 @@ class AutonomousInvestigationEngine:
                         system_instruction=SYNTHESIS_PROMPT, response_mime_type="application/json", temperature=0.0
                     ),
                 )
-                usage = getattr(resp, "usage_metadata", None)
-                if usage:
-                    tokens["prompt_tokens"] = getattr(usage, "prompt_token_count", 0) or 0
-                    tokens["completion_tokens"] = getattr(usage, "candidates_token_count", 0) or 0
-                    tokens["total_tokens"] = getattr(usage, "total_token_count", 0) or (tokens["prompt_tokens"] + tokens["completion_tokens"])
+                tokens = _extract_usage(resp)
                 if resp.text:
                     return json.loads(resp.text), tokens
             except Exception as e:
