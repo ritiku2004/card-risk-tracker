@@ -65,9 +65,13 @@ class ExecutionPlanner:
         self,
         fraud_kb: Optional[FraudKnowledgeBase] = None,
         rule_repo: Optional[RuleIntelligenceRepository] = None,
+        genai_client: Any = None,
+        model_name: str = "gemini-2.5-flash",
     ):
         self.fraud_kb = fraud_kb or get_fraud_knowledge_base()
         self.rule_repo = rule_repo or get_rule_intelligence_repository()
+        self.genai_client = genai_client
+        self.model_name = model_name
 
     def plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
         q = (question or "").strip()
@@ -97,29 +101,18 @@ class ExecutionPlanner:
             )
 
         investigation_triggers = (
-            "investigate", "suspicious", "summarize this case", "summarize case",
-            "explain this alert", "explain alert", "analyze this alert",
-            "assess risk", "what happened here", "hypothes",
+            "investigat", "suspicious", "red flag", "deep dive", "assess risk",
+            "is this fraud", "should we escalate", "escalate or clear", "legitimate",
+            "what happened", "hypothes", "summarize this case", "summarize case",
+            "summarize this alert", "summarize alert", "explain this alert", "explain alert",
+            "analyze this alert", "analyse this alert", "analyze alert", "analyse alert",
+            "check this alert", "review this alert", "look into this alert", "look into alert",
+            "check this case", "review this case", "analyze this case", "analyse this case",
         )
         if any(t in q_lower for t in investigation_triggers) and (
             has_active_entity or re.search(r"\b(?:ALT[-_][A-Za-z0-9\-_]+|CUST[-_]?\d+|C_?\d{3,5})\b", q, re.IGNORECASE)
         ):
-            rule_id = context.alert.rule_id
-            patterns = self.fraud_kb.match_patterns(q, rule_id=rule_id)
-            return ExecutionPlan(
-                intent="AUTONOMOUS_INVESTIGATION",
-                matched_rule_id=rule_id,
-                matched_fraud_patterns=[p.id for p in patterns],
-                steps=[
-                    "Step 1: Generate investigative hypotheses",
-                    "Step 2: Select required evidence targets",
-                    "Step 3: Dynamically generate BigQuery SQL",
-                    "Step 4: Collect and mask evidence",
-                    "Step 5: Validate supporting vs contradictory evidence",
-                    "Step 6: Compute Investigation Confidence & findings",
-                ],
-                reasoning="Triggered 6-step autonomous investigation workflow.",
-            )
+            return self._build_investigation_plan(q, context)
 
         if not has_active_entity:
             rev_amb = re.search(r"\brevenue\s+(?:for|of)\s+([A-Z]{2,4})\b", q, re.IGNORECASE)
@@ -180,10 +173,49 @@ class ExecutionPlanner:
                     reasoning=f"Fraud Knowledge Base explanation for {pat.name}.",
                 )
 
+        if self.genai_client and has_active_entity and not any(
+            kw in q_lower for kw in ("show ", "list ", "get ", "select ", "count ", "top ")
+        ):
+            try:
+                resp = self.genai_client.models.generate_content(
+                    model=self.model_name,
+                    contents=f"Context:\n{context.to_prompt_summary()}\n\nUser message: {q}",
+                    config=genai_types.GenerateContentConfig(
+                        system_instruction=(
+                            "Classify user intent strictly as JSON {\"intent\": \"AUTONOMOUS_INVESTIGATION\" | \"DATABASE_QUERY\"}. "
+                            "Choose AUTONOMOUS_INVESTIGATION if the user wants to investigate, evaluate, check, verify, or understand fraud risk for the active alert/case."
+                        ),
+                        response_mime_type="application/json",
+                        temperature=0.0,
+                    ),
+                )
+                if resp.text and json.loads(resp.text).get("intent") == "AUTONOMOUS_INVESTIGATION":
+                    return self._build_investigation_plan(q, context)
+            except Exception as e:
+                logger.debug(f"Planner LLM routing fallback: {e}")
+
         return ExecutionPlan(
             intent="DATABASE_QUERY",
             steps=["Resolve schema from schema_context.yaml", "Generate & validate read-only SQL", "Execute & summarize"],
             reasoning="Analytical query requiring BigQuery retrieval.",
+        )
+
+    def _build_investigation_plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
+        rule_id = context.alert.rule_id
+        patterns = self.fraud_kb.match_patterns(question, rule_id=rule_id)
+        return ExecutionPlan(
+            intent="AUTONOMOUS_INVESTIGATION",
+            matched_rule_id=rule_id,
+            matched_fraud_patterns=[p.id for p in patterns],
+            steps=[
+                "Step 1: Generate investigative hypotheses",
+                "Step 2: Select required evidence targets",
+                "Step 3: Dynamically generate BigQuery SQL",
+                "Step 4: Collect and mask evidence",
+                "Step 5: Validate supporting vs contradictory evidence",
+                "Step 6: Compute Investigation Confidence & findings",
+            ],
+            reasoning="Triggered 6-step autonomous investigation workflow.",
         )
 
 

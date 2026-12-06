@@ -125,7 +125,12 @@ class FraudCopilotService:
         self.genai_client = self._init_genai_client()
 
         self.context_engine = ContextEngine(query_runner=self._context_query_runner)
-        self.planner = ExecutionPlanner(fraud_kb=self.fraud_kb, rule_repo=self.rule_repo)
+        self.planner = ExecutionPlanner(
+            fraud_kb=self.fraud_kb,
+            rule_repo=self.rule_repo,
+            genai_client=self.genai_client,
+            model_name=self.model_name,
+        )
         self.sql_generator = DynamicSQLGenerator(
             schema_repo=self.schema_repo, genai_client=self.genai_client, model_name=self.model_name
         )
