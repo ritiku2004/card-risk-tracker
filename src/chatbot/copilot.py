@@ -139,7 +139,13 @@ class FraudCopilotService:
 
     def _init_genai_client(self) -> Optional[GenAIClient]:
         api_key = os.environ.get("GEMINI_API_KEY")
-        use_vertex = os.environ.get("GOOGLE_GENAI_USE_VERTEXAI", "false").lower() == "true"
+        use_vertex_env = os.environ.get("GOOGLE_GENAI_USE_VERTEXAI")
+        bq_client_live = getattr(self.query_executor.warehouse_client, "client", None) is not None
+        use_vertex = (
+            use_vertex_env.lower() == "true"
+            if use_vertex_env is not None
+            else bq_client_live
+        )
         bq_proj = getattr(self.query_executor.warehouse_client, "project_id", None)
         project = resolve_project_id(bq_proj)
         try:
@@ -199,9 +205,14 @@ class FraudCopilotService:
             customer_id=sess.active_customer_id,
         )
         shared_ctx = self.context_engine.build_context(ui_context=ui_ctx, question=question)
-        self.memory.update_entities(
-            session_id, alert_id=shared_ctx.alert.alert_id, customer_id=shared_ctx.customer.customer_id, page_type=shared_ctx.page_type
-        )
+        if request.ui_context and request.ui_context.page_type == "standalone" and not request.ui_context.alert_id and not shared_ctx.alert.alert_id:
+            sess.active_alert_id = None
+            sess.active_customer_id = shared_ctx.customer.customer_id
+            sess.active_page_type = "standalone"
+        else:
+            self.memory.update_entities(
+                session_id, alert_id=shared_ctx.alert.alert_id, customer_id=shared_ctx.customer.customer_id, page_type=shared_ctx.page_type
+            )
         retrieval_ms = round((time.perf_counter() - t_ctx) * 1000, 2)
 
         history_str = "\n".join(

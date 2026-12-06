@@ -2797,6 +2797,8 @@
       $("reports-nav").toggleAttribute("aria-current", isReport || isAnalyst);
 
       if (isPipeline) {
+        currentReport = null;
+        if ($("chat-context-banner")) $("chat-context-banner").hidden = true;
         $("pipeline-nav").setAttribute("aria-current", "page");
         detailRequest++;
         adminRequest++;
@@ -2810,6 +2812,8 @@
       stopPipelineLogPolling();
 
       if (isAnalyst) {
+        currentReport = null;
+        if ($("chat-context-banner")) $("chat-context-banner").hidden = true;
         detailRequest++;
         adminRequest++;
         $("report-view").hidden = true;
@@ -2820,6 +2824,7 @@
       }
 
       if (isAdmin) {
+        currentReport = null;
         $("admin-nav").setAttribute("aria-current", "page");
         detailRequest++;
         $("library-view").hidden = true;
@@ -2856,6 +2861,7 @@
         }
       }
       detailRequest++;
+      currentReport = null;
       $("report-view").hidden = true;
       $("library-view").hidden = false;
       if ($("chat-context-banner")) $("chat-context-banner").hidden = true;
@@ -2959,8 +2965,7 @@
             alert_date: currentReport.alert_date || null,
             observed_value: currentReport.observed_value ?? null,
             threshold_value: currentReport.threshold_value ?? null,
-            status: currentReport.status || null,
-            latest_run: currentReport.latest_run || null
+            status: currentReport.status || null
           }
         };
       }

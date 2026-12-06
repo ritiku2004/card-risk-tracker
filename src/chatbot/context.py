@@ -4,7 +4,6 @@ Centralized Context Engine that automatically resolves Alert, Customer, Transact
 and Historical Investigation context from UI page state and BigQuery data.
 """
 
-import json
 import logging
 import re
 from typing import Any, Callable, Dict, List, Literal, Optional
@@ -70,7 +69,6 @@ class InvestigationContext(BaseModel):
     previous_alerts: List[Dict[str, Any]] = Field(default_factory=list)
     resolved_fraud_cases: List[Dict[str, Any]] = Field(default_factory=list)
     escalations: List[Dict[str, Any]] = Field(default_factory=list)
-    latest_agent_output: Optional[Dict[str, Any]] = None
 
 
 class SharedInvestigationContext(BaseModel):
@@ -179,9 +177,9 @@ class ContextEngine:
                 customer_id, merchant_id, inline, shared.context_sources
             )
 
-        if alert_id or customer_id or inline.get("latest_run"):
+        if alert_id or customer_id:
             shared.investigation = self._load_investigation_context(
-                alert_id, customer_id, inline, shared.context_sources
+                customer_id, shared.context_sources
             )
 
         shared.existing_risk_signals = self._derive_risk_signals(shared)
@@ -336,16 +334,13 @@ class ContextEngine:
 
     def _load_investigation_context(
         self,
-        alert_id: Optional[str],
         customer_id: Optional[str],
-        inline: Dict[str, Any],
         sources: List[str],
     ) -> InvestigationContext:
         notes: List[Dict[str, Any]] = []
         prior_alerts: List[Dict[str, Any]] = []
         resolved: List[Dict[str, Any]] = []
         escalations: List[Dict[str, Any]] = []
-        latest_agent = inline.get("latest_run")
 
         if customer_id:
             notes = PIIMasker.mask_rows(
@@ -368,27 +363,11 @@ class ContextEngine:
                 if "ESCALATE" in st:
                     escalations.append(a)
 
-        if alert_id and not latest_agent:
-            run_rows = self._run_safe(
-                f"SELECT alert_id, recommendation, confidence, TO_JSON_STRING(output_json) AS output_json_str "
-                f"FROM `card_gold.agent_runs` WHERE alert_id = '{alert_id}' ORDER BY run_time DESC LIMIT 1"
-            )
-            if run_rows:
-                row = dict(run_rows[0])
-                if isinstance(row.get("output_json_str"), str):
-                    try:
-                        row["dossier"] = json.loads(row["output_json_str"])
-                    except Exception:
-                        pass
-                latest_agent = row
-                sources.append("card_gold.agent_runs")
-
         return InvestigationContext(
             previous_analyst_notes=notes,
             previous_alerts=prior_alerts,
             resolved_fraud_cases=resolved,
             escalations=escalations,
-            latest_agent_output=latest_agent,
         )
 
     @staticmethod
@@ -412,7 +391,4 @@ class ContextEngine:
         declined = [t for t in shared.transactions.related_transactions if str(t.get("status") or "").upper() == "DECLINED"]
         if len(declined) >= 2:
             signals.append(f"Multiple declined transactions observed ({len(declined)})")
-        if shared.investigation.latest_agent_output:
-            for rf in (shared.investigation.latest_agent_output.get("dossier") or {}).get("red_flags", [])[:3]:
-                signals.append(f"Agent red flag: {rf}")
         return list(dict.fromkeys(signals))

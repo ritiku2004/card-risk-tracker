@@ -6,6 +6,7 @@ Plugin-based Evidence Collection, and the 6-Step Autonomous Investigation Engine
 
 import json
 import logging
+import math
 import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -211,38 +212,61 @@ class ConfidenceCalculator:
         queries_succeeded: int,
         queries_attempted: int,
         missing_sources: List[str],
+        non_empty_sources: int = 0,
+        total_rows_collected: int = 0,
+        observed_value: Optional[float] = None,
+        threshold_value: Optional[float] = None,
     ) -> InvestigationConfidence:
-        evidence_count = len(supporting_evidence) + len(risk_indicators)
-        evidence_score = min(45, evidence_count * 8 + (round((queries_succeeded / queries_attempted) * 10) if queries_attempted else 0))
+        # 1. Data coverage & evidence volume (up to 35 pts)
+        source_ratio = (non_empty_sources / queries_attempted) if queries_attempted else 0.0
+        coverage_pts = round(source_ratio * 20)
+        depth_pts = min(15, round(math.log1p(max(0, total_rows_collected)) * 4))
+        evidence_score = min(35, coverage_pts + depth_pts)
 
-        if evidence_count > 0 and not contradictory_evidence:
-            consistency_score = 45
-        elif evidence_count > len(contradictory_evidence):
-            consistency_score = max(15, 40 - len(contradictory_evidence) * 8)
-        elif contradictory_evidence and not risk_indicators:
-            consistency_score = 35
+        # 2. Signal strength & threshold breach severity (up to 35 pts)
+        if risk_indicators:
+            risk_pts = min(22, len(risk_indicators) * 5 + 2)
+            severity_pts = 0
+            if observed_value is not None and threshold_value is not None and threshold_value > 0:
+                ratio = float(observed_value) / float(threshold_value)
+                severity_pts = min(13, max(2, round(ratio * 4)))
+            else:
+                severity_pts = min(10, len(supporting_evidence) * 2)
+            strength_pts = min(35, risk_pts + severity_pts)
         else:
-            consistency_score = 20
+            strength_pts = min(25, len(supporting_evidence) * 4 + len(contradictory_evidence) * 5)
 
-        missing_penalty = min(25, len(missing_sources) * 7)
-        contradiction_penalty = min(25, len(contradictory_evidence) * 8) if (risk_indicators and contradictory_evidence) else 0
-        raw_score = max(15, min(98, 10 + evidence_score + consistency_score - missing_penalty - contradiction_penalty))
+        # 3. Consistency score (up to 25 pts)
+        if risk_indicators:
+            consistency_score = round(25 * (len(risk_indicators) / (len(risk_indicators) + len(contradictory_evidence))))
+        elif contradictory_evidence or supporting_evidence:
+            consistency_score = min(25, 10 + len(contradictory_evidence) * 5 + len(supporting_evidence) * 2)
+        else:
+            consistency_score = 10
+
+        # 4. Penalties for missing data and contradictions
+        missing_penalty = min(20, len(missing_sources) * 6)
+        if queries_attempted > 0 and queries_succeeded < queries_attempted:
+            missing_penalty = min(25, missing_penalty + (queries_attempted - queries_succeeded) * 5)
+        contradiction_penalty = min(18, len(contradictory_evidence) * 6) if (risk_indicators and contradictory_evidence) else 0
+
+        raw_score = max(15, min(97, 8 + evidence_score + strength_pts + consistency_score - missing_penalty - contradiction_penalty))
         level: Literal["HIGH", "MEDIUM", "LOW"] = "HIGH" if raw_score >= 75 else ("MEDIUM" if raw_score >= 50 else "LOW")
 
         parts = [
-            f"{len(risk_indicators)} risk indicator(s) and {len(supporting_evidence)} factual evidence point(s)"
-            if risk_indicators else f"{len(supporting_evidence)} corroborating evidence point(s)",
+            f"{len(risk_indicators)} risk indicator(s) across {non_empty_sources}/{max(1, queries_attempted)} data source(s) ({total_rows_collected} rows)"
+            if risk_indicators else f"{len(supporting_evidence)} factual record(s) across {non_empty_sources}/{max(1, queries_attempted)} source(s)",
             f"{len(contradictory_evidence)} mitigating/contradictory factor(s)" if contradictory_evidence else "no contradictory signals",
         ]
         if missing_sources:
-            parts.append(f"no rows in: {', '.join(missing_sources[:3])}")
+            parts.append(f"empty sources: {', '.join(missing_sources[:3])}")
 
         return InvestigationConfidence(
             score=raw_score,
             level=level,
             reason="; ".join(parts).capitalize() + ".",
             breakdown=ConfidenceBreakdown(
-                evidence_collected_score=evidence_score,
+                evidence_collected_score=evidence_score + strength_pts,
                 consistency_score=consistency_score,
                 missing_info_penalty=missing_penalty,
                 contradiction_penalty=contradiction_penalty,
@@ -497,7 +521,15 @@ class AutonomousInvestigationEngine:
         steps.append(f"Step 5 (Validation): Verdict={verdict} | Risks={len(risks)} | Mitigating={len(contradictory)}")
 
         # Step 6: Confidence & Clear Analyst Narrative
-        confidence = ConfidenceCalculator.calculate(supporting, risks, contradictory, succeeded, len(targets), missing)
+        non_empty_sources = sum(1 for rows in collected.values() if rows)
+        total_rows_collected = sum(len(rows) for rows in collected.values())
+        confidence = ConfidenceCalculator.calculate(
+            supporting, risks, contradictory, succeeded, len(targets), missing,
+            non_empty_sources=non_empty_sources,
+            total_rows_collected=total_rows_collected,
+            observed_value=context.alert.observed_value,
+            threshold_value=context.alert.threshold_value,
+        )
         exec_summary, nar_tokens = self._build_executive_narrative(
             context, verdict, confidence, supporting, risks, contradictory
         )
@@ -724,7 +756,7 @@ class AutonomousInvestigationEngine:
         if events:
             ev_desc = [f"{e.get('event_type')} ({e.get('event_time', 'N/A')})" for e in events[:3]]
             risks.append(f"Recent account security changes: {', '.join(ev_desc)}.")
-        else:
+        elif (context.alert.rule_id or "").upper() in ("R1", "R2", "R3", "HIGH_VELOCITY_CARD_USAGE", ""):
             contradictory.append("No recent phone, email, address, or password changes recorded.")
 
         # Concrete Merchant / CPP Facts
@@ -754,19 +786,6 @@ class AutonomousInvestigationEngine:
             supporting.append(f"Disputes ({len(disputes)}): {len(rejected)} REJECTED, {len(disputes) - len(rejected)} other.")
             if rejected:
                 risks.append(f"{len(rejected)} prior dispute(s) were REJECTED (friendly fraud indicator).")
-
-        # Merge unique red flags from saved agent dossier ONLY if not already covered by our concrete bullets
-        if context.investigation.latest_agent_output:
-            existing_text = " ".join(risks).lower()
-            for rf in (context.investigation.latest_agent_output.get("dossier") or {}).get("red_flags", []):
-                rf_str = str(rf).strip()
-                if not rf_str:
-                    continue
-                # Skip near-duplicates when key entities/numbers already appear
-                words = [w for w in re.findall(r"[a-z0-9]{5,}", rf_str.lower()) if w not in ("customer", "cardholder", "repayment", "repayments")]
-                if words and sum(1 for w in words if w in existing_text) >= max(2, len(words) // 2):
-                    continue
-                risks.append(rf_str)
 
         risks = list(dict.fromkeys(risks))
         supporting = list(dict.fromkeys(supporting))
