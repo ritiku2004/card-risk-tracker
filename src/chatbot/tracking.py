@@ -18,6 +18,7 @@ class MemoryTurn(BaseModel):
     content: str
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     intent: Optional[str] = None
+    context_note: Optional[str] = None
 
 
 class SessionMemory(BaseModel):
@@ -39,10 +40,24 @@ class ConversationMemoryStore:
         with self._lock:
             return self._sessions.setdefault(session_id, SessionMemory(session_id=session_id))
 
-    def append_turn(self, session_id: str, role: str, content: str, intent: Optional[str] = None) -> None:
+    def append_turn(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        intent: Optional[str] = None,
+        context_note: Optional[str] = None,
+    ) -> None:
         with self._lock:
             sess = self._sessions.setdefault(session_id, SessionMemory(session_id=session_id))
-            sess.turns.append(MemoryTurn(role=role, content=content[:4000], intent=intent))
+            sess.turns.append(
+                MemoryTurn(
+                    role=role,
+                    content=content[:4000],
+                    intent=intent,
+                    context_note=context_note[:2000] if context_note else None,
+                )
+            )
             if len(sess.turns) > self._max_turns:
                 sess.turns = sess.turns[-self._max_turns :]
 
@@ -67,7 +82,13 @@ class ConversationMemoryStore:
 
     def format_history(self, session_id: str, limit: int = 10) -> str:
         sess = self.get_session(session_id)
-        return "\n".join(f"{t.role.title()}: {t.content}" for t in sess.turns[-limit:])
+        lines: List[str] = []
+        for t in sess.turns[-limit:]:
+            line = f"{t.role.title()}: {t.content}"
+            if t.context_note:
+                line += f"\n[Query Context: {t.context_note}]"
+            lines.append(line)
+        return "\n".join(lines)
 
 
 # --- Investigation Audit Trail ---

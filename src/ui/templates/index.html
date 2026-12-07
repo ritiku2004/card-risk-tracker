@@ -2555,7 +2555,36 @@
     }
 
     const CHAT_HISTORY_KEY = "card-risk-analyst-history";
+    const CHAT_SESSION_KEY = "card-risk-analyst-session-id";
     let chatHistory = [];
+
+    function newChatSessionId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return "ui-" + window.crypto.randomUUID();
+      }
+      return "ui-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function getChatSessionId() {
+      try {
+        let sid = localStorage.getItem(CHAT_SESSION_KEY);
+        if (!sid) {
+          sid = newChatSessionId();
+          localStorage.setItem(CHAT_SESSION_KEY, sid);
+        }
+        return sid;
+      } catch (error) {
+        return "workbench_ui";
+      }
+    }
+
+    function resetChatSessionId() {
+      try {
+        localStorage.setItem(CHAT_SESSION_KEY, newChatSessionId());
+      } catch (error) {
+        console.warn("Could not reset analyst session ID.", error);
+      }
+    }
 
     function loadChatHistory() {
       try {
@@ -2656,6 +2685,7 @@
 
     function clearChat() {
       chatHistory = [];
+      resetChatSessionId();
       try {
         localStorage.removeItem(CHAT_HISTORY_KEY);
       } catch (e) {
@@ -3233,7 +3263,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             question: q,
-            session_id: "workbench_ui",
+            session_id: getChatSessionId(),
             conversation_history: historyForRequest,
             ui_context: uiContext,
             include_sql: true,

@@ -500,11 +500,6 @@ async def review_alert(alert_id: str, submission: ReviewSubmission):
         bigquery.ScalarQueryParameter("status", "STRING", status_val),
     ]
     try:
-        bq.execute_query(insert_review, parameters=rev_params)
-    except Exception as e:
-        logger.warning(f"Could not record analyst review: {e}")
-
-    try:
         rows = bq.execute_query(review_sql, parameters=rev_params)
     except Exception:
         logger.exception("Could not submit analyst review for %s", clean_id)

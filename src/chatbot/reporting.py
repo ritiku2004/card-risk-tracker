@@ -45,11 +45,22 @@ class ReportGenerator:
         except Exception:
             return []
 
-    def _dynamic_query(self, question: str, context: SharedInvestigationContext, label: str, queries_out: List[str]) -> List[Dict[str, Any]]:
+    def _dynamic_query(
+        self,
+        question: str,
+        context: SharedInvestigationContext,
+        label: str,
+        queries_out: List[str],
+        conversation_history: str = "",
+    ) -> List[Dict[str, Any]]:
         if not self.sql_generator:
             return []
         try:
-            sql, _ = self.sql_generator.generate(question=question, context=context)
+            sql, _ = self.sql_generator.generate(
+                question=question,
+                context=context,
+                conversation_history=conversation_history,
+            )
             return self._safe_query(sql, label, queries_out)
         except Exception:
             return []
@@ -59,6 +70,7 @@ class ReportGenerator:
         report_type: Literal["weekly", "executive", "customer", "sar"] = "weekly",
         context: Optional[SharedInvestigationContext] = None,
         user_question: Optional[str] = None,
+        conversation_history: str = "",
     ) -> CopilotReport:
         now_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         ctx = context or SharedInvestigationContext()
@@ -70,7 +82,9 @@ class ReportGenerator:
                 "Report data could not be generated because the language model is unavailable.",
                 [], [], queries_out)
 
-        rows = self._dynamic_query(request, ctx, "Report", queries_out)
+        rows = self._dynamic_query(
+            request, ctx, "Report", queries_out, conversation_history=conversation_history
+        )
         system_instruction = """You are a fraud-risk report analyst.
 Use only the user's report request, active investigation context, and supplied warehouse rows.
 Do not invent metrics, records, totals, or dates.

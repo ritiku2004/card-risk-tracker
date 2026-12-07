@@ -192,6 +192,32 @@ class FraudCopilotService:
             logger.info(f"Copilot GenAI Client running in deterministic fallback mode: {e}")
         return None
 
+    def _build_history_str(self, session_id: str, client_history: List[CopilotChatMessage]) -> str:
+        sess = self.memory.get_session(session_id)
+        if sess.turns:
+            if not client_history:
+                return self.memory.format_history(session_id)
+            client_users = [m.content.strip() for m in client_history if m.role == "user"]
+            mem_users = [t.content.strip() for t in sess.turns if t.role == "user"]
+            if client_users and mem_users[-len(client_users) :] == client_users:
+                return self.memory.format_history(session_id)
+        return "\n".join(f"{m.role.title()}: {m.content}" for m in client_history[-10:])
+
+    @staticmethod
+    def _summarize_query_context(sql: str, rows: List[Dict[str, Any]]) -> str:
+        parts = [f"SQL: {' '.join(sql.split())[:700]}"]
+        if rows:
+            preferred = ("customer_id", "full_name", "alert_id", "rule_id", "merchant_id", "txn_id", "dispute_id")
+            cols = [c for c in preferred if c in rows[0]] or list(rows[0].keys())[:4]
+            samples = [
+                ", ".join(f"{c}={r.get(c)}" for c in cols if r.get(c) is not None)
+                for r in rows[:15]
+            ]
+            samples = [s for s in samples if s]
+            if samples:
+                parts.append(f"Rows ({len(rows)}): " + " | ".join(samples))
+        return " ; ".join(parts)
+
     def process_request(self, request: CopilotRequest) -> CopilotResponse:
         t_start = time.perf_counter()
         session_id = request.session_id or "default"
@@ -240,13 +266,11 @@ class FraudCopilotService:
             )
         retrieval_ms = round((time.perf_counter() - t_ctx) * 1000, 2)
 
-        history_str = "\n".join(
-            f"{m.role.title()}: {m.content}" for m in request.conversation_history[-10:]
-        ) or self.memory.format_history(session_id)
+        history_str = self._build_history_str(session_id, request.conversation_history)
 
         # 3. Planning
         t_plan = time.perf_counter()
-        plan = self.planner.plan(question, shared_ctx)
+        plan = self.planner.plan(question, shared_ctx, conversation_history=history_str)
         planning_ms = round((time.perf_counter() - t_plan) * 1000, 2)
         self.memory.append_turn(session_id, "user", question, intent=plan.intent)
 
@@ -264,9 +288,14 @@ class FraudCopilotService:
                 context_snapshot=shared_ctx, execution_time_ms=total_ms,
             )
 
-        if plan.intent in ("DIRECT_ANSWER", "KNOWLEDGE_EXPLANATION") and plan.direct_response:
+        if plan.intent in ("DIRECT_ANSWER", "KNOWLEDGE_EXPLANATION", "OUT_OF_SCOPE") and (
+            plan.direct_response or plan.intent == "OUT_OF_SCOPE"
+        ):
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
-            resp_text = PIIMasker.mask_text(plan.direct_response)
+            raw_resp = plan.direct_response or (
+                "I can only assist with credit-card fraud, risk analytics, and investigations on this platform."
+            )
+            resp_text = PIIMasker.mask_text(raw_resp)
             self.memory.append_turn(session_id, "assistant", resp_text, intent=plan.intent)
             audit = self.audit_store.record(
                 InvestigationAuditRecord(
@@ -364,6 +393,7 @@ class FraudCopilotService:
                 report_type=rtype,
                 context=shared_ctx,
                 user_question=question,
+                conversation_history=history_str,
             )
             rep_ms = round((time.perf_counter() - t_rep) * 1000, 2)
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -383,7 +413,13 @@ class FraudCopilotService:
                     investigation=InvestigationTelemetry(number_of_queries_generated=len(report.queries_executed)),
                 )
             )
-            self.memory.append_turn(session_id, "assistant", report.executive_summary, intent="REPORT_GENERATION")
+            rep_ctx_note = (
+                "SQL: " + " | ".join(" ".join(q.split()) for q in report.queries_executed[:3])
+                if report.queries_executed else None
+            )
+            self.memory.append_turn(
+                session_id, "assistant", report.executive_summary, intent="REPORT_GENERATION", context_note=rep_ctx_note
+            )
             return CopilotResponse(
                 status="SUCCESS", intent="REPORT_GENERATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=report.executive_summary,
@@ -462,7 +498,13 @@ class FraudCopilotService:
                     investigation=InvestigationTelemetry(number_of_queries_generated=1, number_of_tables_accessed=len(validation.tables_accessed), tables_accessed=validation.tables_accessed),
                 )
             )
-            self.memory.append_turn(session_id, "assistant", summary_text, intent="DATABASE_QUERY")
+            self.memory.append_turn(
+                session_id,
+                "assistant",
+                summary_text,
+                intent="DATABASE_QUERY",
+                context_note=self._summarize_query_context(validation.sanitized_sql, rows),
+            )
             resp_metrics = CopilotResponseMetrics(
                 tokens_used=tot_tok, prompt_tokens=p_tok, completion_tokens=c_tok, estimated_cost_usd=est_cost,
                 planning_time_ms=planning_ms, retrieval_time_ms=retrieval_ms,
