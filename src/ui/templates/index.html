@@ -339,7 +339,6 @@
     .workspace-copy h1 span {
       background: linear-gradient(90deg, #93c5fd 0%, #38bdf8 100%);
       -webkit-background-clip: text;
-      background-clip: text;
       -webkit-text-fill-color: transparent;
     }
     .workspace-copy > p:not(.eyebrow) {
@@ -466,8 +465,8 @@
       border: 1px solid var(--primary-border);
     }
     .metric-icon-amber { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-border); }
-    .metric-icon-red { background: var(--danger-bg); color: var,--danger; border-color: var(--danger-border); }
-    .metric-icon-green { background: var(--success-bg); color: var,--success; border-color: var(--success-border); }
+    .metric-icon-red { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+    .metric-icon-green { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
     .welcome-metric small {
       display: block;
       color: var(--muted);
@@ -1592,7 +1591,8 @@
             SIGNAL DETECTED
           </span>
           <span class="visual-chip chip-bottom">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20  6 9 17 4 12"></polyline></svg>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            HUMAN-LED REVIEW
           </span>
         </div>
       </div>
@@ -2130,6 +2130,16 @@
       </div>
     </div>
 
+    <div class="floating-chat-chips" id="prompt-suggestions">
+      <button type="button" class="chat-chip" data-q="Investigate this alert">Investigate active alert</button>
+      <button type="button" class="chat-chip" data-q="What is suspicious here?">What is suspicious here?</button>
+      <button type="button" class="chat-chip" data-q="Generate weekly fraud report">Weekly Fraud Report</button>
+      <button type="button" class="chat-chip" data-q="Generate executive fraud report">Executive Report</button>
+      <button type="button" class="chat-chip" data-q="Give me all details of customer CUST_0001">Customer CUST_0001 details</button>
+      <button type="button" class="chat-chip" data-q="Show the top 10 customers by revenue this month">Top 10 customers by revenue</button>
+      <button type="button" class="chat-chip" data-q="Explain Card Testing fraud pattern">Explain Card Testing</button>
+    </div>
+
     <div class="floating-chat-stream" id="chat-stream">
       <div class="chat-msg chat-msg-assistant">
         <div class="chat-summary-box">
@@ -2137,7 +2147,7 @@
             <span>Welcome to Card Risk Analyst Assistant</span>
           </div>
           <p class="chat-summary-text">
-            Ask about credit-card fraud, AML, customers, transactions, disputes, repayments, merchants, alerts, or fraud reports.
+            I can analyze credit card risk, customer profiles, spending habits, repayment velocity, and benchmark fraud alerts (R1-R4) using BigQuery. Ask me any question in plain English or click a suggested prompt above!
           </p>
         </div>
         <div class="chat-highlights">
@@ -2149,7 +2159,7 @@
     </div>
 
     <form id="chat-form" class="floating-chat-form">
-      <input id="chat-input" class="floating-chat-input" type="text" placeholder="Ask a fraud or risk question..." autocomplete="off" required>
+      <input id="chat-input" class="floating-chat-input" type="text" placeholder="Ask a business question... (e.g. 'Show top 10 customers')" autocomplete="off" required>
       <button id="chat-submit" class="floating-chat-submit" type="submit" title="Send message" aria-label="Send message">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="22" y1="2" x2="11" y2="13"></line>
@@ -2593,7 +2603,7 @@
       title.append(element("span", "Welcome to Card Risk Analyst Assistant"));
       summary.append(
         title,
-        element("p", "Ask about credit-card fraud, AML, customers, transactions, disputes, repayments, merchants, alerts, or fraud reports.", "chat-summary-text")
+        element("p", "I can analyze credit card risk, customer profiles, spending habits, repayment velocity, and benchmark fraud alerts (R1-R4) using BigQuery. Ask me any question in plain English or click a suggested prompt above!", "chat-summary-text")
       );
       const highlights = element("div", null, "chat-highlights");
       highlights.append(
@@ -2784,7 +2794,7 @@
         confidenceCell.append(hasReport ? badge(alert.confidence) : element("span", "—", "muted"));
         if (hasReport && alert.alert_id) {
           const group = element("div", null, "action-group");
-          const link = element("a", "View report →", "button button-sm");
+          const link = element("a", "View report →", "link-button");
           link.href = `#report/${encodeURIComponent(alert.alert_id)}`;
           link.setAttribute("aria-label", `View report for ${alert.alert_id}`);
 
@@ -2918,7 +2928,6 @@
         return;
       }
       if (!run.dossier || typeof run.dossier !== "object" || Array.isArray(run.dossier)) throw new Error("Invalid report");
-
       const dossier = run.dossier;
       currentReport = alert;
       $("review-form").reset();
@@ -2926,7 +2935,7 @@
       $("review-open").setAttribute("aria-expanded", "false");
       $("review-message").textContent = "";
       $("review-status").textContent = alert.status && alert.status.startsWith("REVIEWED_")
-        ? `Alert status: ${alert.status.slice("REVIEWED_".length)} from a prior review. You can submit another review.` 
+        ? `Alert status: ${alert.status.slice("REVIEWED_".length)} from a prior review. You can submit another review.`
         : "Review the evidence, then continue with the agent recommendation or select a different verdict.";
       updateReviewAction();
       const rule = ruleFor(alert.rule_id);
@@ -3491,6 +3500,198 @@
       e.preventDefault();
       askAnalyst($("chat-input").value);
     });
+
+    $("prompt-suggestions").addEventListener("click", e => {
+      const chip = e.target.closest(".chat-chip");
+      if (chip && chip.dataset.q) {
+        askAnalyst(chip.dataset.q);
+      }
+    });
+
+    if ($("floating-chat-toggle")) {
+      $("floating-chat-toggle").addEventListener("click", () => toggleFloatingChat());
+    }
+    if ($("chat-close-btn")) {
+      $("chat-close-btn").addEventListener("click", () => toggleFloatingChat(false));
+    }
+    if ($("chat-expand-btn")) {
+      $("chat-expand-btn").addEventListener("click", () => toggleExpandChat());
+    }
+    if ($("chat-clear-btn")) {
+      $("chat-clear-btn").addEventListener("click", () => clearChat());
+    }
+    if ($("analyst-nav")) {
+      $("analyst-nav").addEventListener("click", (e) => {
+        e.preventDefault();
+        toggleFloatingChat(true);
+      });
+    }
+    if ($("chat-ask-context-btn")) {
+      $("chat-ask-context-btn").addEventListener("click", () => {
+        if (currentReport) askAnalyst("Investigate this alert");
+      });
+    }
+    if ($("chat-suspicious-btn")) {
+      $("chat-suspicious-btn").addEventListener("click", () => {
+        if (currentReport) askAnalyst("What is suspicious here?");
+      });
+    }
+    if ($("chat-sar-btn")) {
+      $("chat-sar-btn").addEventListener("click", () => {
+        if (currentReport) askAnalyst("Generate SAR notes");
+      });
+    }
+
+    window.addEventListener("keydown", e => {
+      if (e.key === "Escape" && $("floating-chat-widget") && $("floating-chat-widget").classList.contains("is-open")) {
+        toggleFloatingChat(false);
+      }
+    });
+
+    async function triggerPipeline(endpoint, btn, extraPayload = {}) {
+      const statusEl = $("pipeline-status");
+      const outputEl = $("pipeline-output");
+      const batchId = null;
+      const originalHtml = btn.innerHTML;
+
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      statusEl.hidden = false;
+      setState(statusEl, "Running pipeline...", `Calling ${endpoint}`);
+      outputEl.hidden = true;
+
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ batch_id: batchId, ...extraPayload }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        setState(statusEl, "Completed", `Finished ${endpoint}`);
+        outputEl.textContent = JSON.stringify(data, null, 2);
+        outputEl.hidden = false;
+        loadAlerts();
+      } catch (err) {
+        setState(statusEl, "Pipeline failed", err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    }
+
+    async function investigateSingleAlert(alertId, onlyPending, btn) {
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = onlyPending ? "Investigating..." : "Reinvestigating...";
+      try {
+        const res = await fetch("/api/pipeline/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ single_alert_id: alertId, only_pending: onlyPending }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        await loadAlerts();
+      } catch (err) {
+        alert(`Failed to investigate ${alertId}: ${err.message}`);
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    let pipelineLogTimer = null;
+
+    function clearPipelineTerminal() {
+      const term = $("pipeline-terminal");
+      if (term) term.textContent = "";
+    }
+
+    async function fetchPipelineLogs() {
+      try {
+        const res = await fetch("/api/pipeline/logs");
+        if (!res.ok) return;
+        const data = await res.json();
+        const logs = Array.isArray(data.logs) ? data.logs : [];
+        const term = $("pipeline-terminal");
+        if (!term) return;
+        const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+        term.textContent = logs.length ? logs.join("\n") : "Waiting for pipeline activity...";
+        if (atBottom) term.scrollTop = term.scrollHeight;
+      } catch (_) {}
+    }
+
+    function startPipelineLogPolling() {
+      fetchPipelineLogs();
+      if (!pipelineLogTimer) {
+        pipelineLogTimer = setInterval(fetchPipelineLogs, 1500);
+      }
+    }
+
+    function stopPipelineLogPolling() {
+      if (pipelineLogTimer) {
+        clearInterval(pipelineLogTimer);
+        pipelineLogTimer = null;
+      }
+    }
+
+    let pipelinePage = 1;
+    const PIPELINE_PAGE_SIZE = 15;
+
+    function changePipelinePage(delta) {
+      pipelinePage += delta;
+      renderPipelineAlerts();
+    }
+
+    function renderPipelineAlerts() {
+      const tbody = $("pipeline-alert-rows");
+      if (!tbody) return;
+      const search = ($("pipeline-search")?.value || "").trim().toLowerCase();
+      const filtered = alerts.filter(a => String(a.alert_id || "").toLowerCase().includes(search));
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / PIPELINE_PAGE_SIZE));
+      if (pipelinePage > totalPages) pipelinePage = totalPages;
+      if (pipelinePage < 1) pipelinePage = 1;
+
+      const start = (pipelinePage - 1) * PIPELINE_PAGE_SIZE;
+      const pageItems = filtered.slice(start, start + PIPELINE_PAGE_SIZE);
+
+      $("pipeline-alert-count").textContent = `${total} ${total === 1 ? "alert" : "alerts"}`;
+      $("pipeline-page-info").textContent = `Page ${pipelinePage} of ${totalPages}`;
+      $("pipeline-prev").disabled = pipelinePage <= 1;
+      $("pipeline-next").disabled = pipelinePage >= totalPages;
+
+      tbody.replaceChildren();
+      if (!pageItems.length) {
+        const emptyRow = element("tr");
+        const td = element("td", alerts.length ? "No matching alerts." : "No alerts available.", "muted");
+        td.colSpan = 5;
+        emptyRow.append(td);
+        tbody.append(emptyRow);
+        return;
+      }
+
+      for (const alert of pageItems) {
+        const row = element("tr");
+        const idCell = element("td", valueOrUnavailable(alert.alert_id), "mono");
+        const ruleCell = element("td", valueOrUnavailable(alert.rule_id), "mono");
+        ruleCell.append(element("span", ruleFor(alert.rule_id).name, "rule-subtitle"));
+        const dateCell = element("td", valueOrUnavailable(alert.alert_date));
+        const hasReport = Boolean(alert.run_time_ist);
+        const statusCell = element("td");
+        statusCell.append(hasReport ? badge(alert.recommendation) : element("span", "Pending", "muted"));
+
+        const actionCell = element("td");
+        if (alert.alert_id) {
+          const btn = element("button", hasReport ? "Reinvestigate" : "Investigate", hasReport ? "button button-sm" : "button button-sm primary");
+          btn.type = "button";
+          btn.onclick = () => investigateSingleAlert(alert.alert_id, !hasReport, btn);
+          actionCell.append(btn);
+        }
+        row.append(idCell, ruleCell, dateCell, statusCell, actionCell);
+        tbody.append(row);
+      }
+    }
 
     window.addEventListener("hashchange", navigate);
     restoreChatHistory();
