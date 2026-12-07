@@ -3,7 +3,7 @@
 # run_agent.sh
 # Executes AI Card Risk Investigation Agent (Weeks 2-3)
 # - Loops through all 12 alerts in card_gold.alerts
-# - Runs official Google ADK Runner with Gemini 2.5 Flash
+# - Runs official Google ADK Runner with Gemini 3.5 Flash
 # - Enforces citation existence in BigQuery
 # - Saves full execution trace to card_gold.agent_runs
 # ==============================================================================

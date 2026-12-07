@@ -1,0 +1,3 @@
+Customer ID: C2001
+Note ID: NOTE_9001
+Customer called to report unauthorized jewelry transaction in Dubai; did not authorize new device.

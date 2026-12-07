@@ -1,0 +1,45 @@
+merchant_id,merchant_name,category,city,country,risk_tier
+M-101,Apex Electronics,Electronics,Mumbai,IN,LOW
+M-102,Luxe Gold & Jewels,Jewelry,Dubai,AE,HIGH
+M-103,QuickCrypto Exchange,Crypto/Digital,Singapore,SG,HIGH
+M-104,Metro Transit,Transit,Mumbai,IN,LOW
+M-105,Daily Fresh Mart,Grocery,Bengaluru,IN,LOW
+M-106,Global Gaming Topup,Digital Goods,London,GB,MEDIUM
+M-107,Orbit Travel Agency,Travel,Delhi,IN,LOW
+M-108,NightOwl Luxury Club,Entertainment,Bangkok,TH,HIGH
+M-109,Merchant_109,Electronics,Mumbai,IN,LOW
+M-110,Merchant_110,Electronics,Bengaluru,IN,LOW
+M-111,Merchant_111,Dining,Delhi,IN,LOW
+M-112,Merchant_112,Electronics,Hyderabad,IN,LOW
+M-113,Merchant_113,Apparel,Pune,IN,LOW
+M-114,Merchant_114,Retail,Mumbai,IN,LOW
+M-115,Merchant_115,Dining,Chennai,IN,LOW
+M-116,Merchant_116,Apparel,Delhi,IN,MEDIUM
+M-117,Merchant_117,Dining,Pune,IN,LOW
+M-118,Merchant_118,Retail,Delhi,IN,MEDIUM
+M-119,Merchant_119,Fuel,Bengaluru,IN,LOW
+M-120,Merchant_120,Dining,Bengaluru,IN,LOW
+M-121,Merchant_121,Retail,Pune,IN,LOW
+M-122,Merchant_122,Fuel,Bengaluru,IN,LOW
+M-123,Merchant_123,Retail,Hyderabad,IN,MEDIUM
+M-124,Merchant_124,Apparel,Mumbai,IN,MEDIUM
+M-125,Merchant_125,Retail,Chennai,IN,LOW
+M-126,Merchant_126,Electronics,Chennai,IN,LOW
+M-127,Merchant_127,Apparel,Delhi,IN,LOW
+M-128,Merchant_128,Retail,Hyderabad,IN,LOW
+M-129,Merchant_129,Fuel,Mumbai,IN,LOW
+M-130,Merchant_130,Retail,Pune,IN,LOW
+M-131,Merchant_131,Pharmacy,Hyderabad,IN,LOW
+M-132,Merchant_132,Dining,Bengaluru,IN,LOW
+M-133,Merchant_133,Dining,Hyderabad,IN,LOW
+M-134,Merchant_134,Electronics,Hyderabad,IN,LOW
+M-135,Merchant_135,Apparel,Hyderabad,IN,LOW
+M-136,Merchant_136,Apparel,Hyderabad,IN,LOW
+M-137,Merchant_137,Dining,Pune,IN,MEDIUM
+M-138,Merchant_138,Fuel,Hyderabad,IN,LOW
+M-139,Merchant_139,Electronics,Bengaluru,IN,LOW
+M-140,Merchant_140,Dining,Mumbai,IN,LOW
+M-141,Merchant_141,Pharmacy,Bengaluru,IN,LOW
+M-142,Merchant_142,Dining,Chennai,IN,LOW
+M-143,Merchant_143,Dining,Hyderabad,IN,MEDIUM
+M-144,Merchant_144,Pharmacy,Hyderabad,IN,MEDIUM

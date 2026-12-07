@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from src.chatbot.context import SharedInvestigationContext
 from src.chatbot.guardrails import PIIMasker
-from src.chatbot.knowledge import SchemaKnowledgeRepository, TableSchema, get_schema_repository
+from src.chatbot.knowledge import SchemaKnowledgeRepository, get_schema_repository
 from src.warehouse.bq_client import BigQueryWarehouseClient, IST, get_bq_client
 
 logger = logging.getLogger("card_risk.chatbot.sql_engine")
@@ -179,22 +179,11 @@ class DynamicSQLGenerator:
         self,
         schema_repo: Optional[SchemaKnowledgeRepository] = None,
         genai_client: Any = None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.5-flash",
     ):
         self.schema_repo = schema_repo or get_schema_repository()
         self.genai_client = genai_client
         self.model_name = model_name
-
-    @staticmethod
-    def normalize_sql_columns(sql: str) -> str:
-        if not sql:
-            return sql
-        sql = re.sub(r"\btransaction_id\b", "txn_id", sql, flags=re.IGNORECASE)
-        sql = re.sub(r"\bpayment_method\b", "method", sql, flags=re.IGNORECASE)
-        sql = re.sub(r"\bdispute_reason\b", "reason", sql, flags=re.IGNORECASE)
-        sql = re.sub(r"\bevent_timestamp\b", "event_time", sql, flags=re.IGNORECASE)
-        sql = re.sub(r"\b(?:card_silver\.)?support_notes\b", "card_silver.notes", sql, flags=re.IGNORECASE)
-        return sql
 
     @staticmethod
     def extract_sql_block(text: str) -> str:
@@ -243,10 +232,9 @@ class DynamicSQLGenerator:
                         config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
                     )
                     tokens = self._extract_usage(resp)
-                    sql = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
+                    sql = self.extract_sql_block(resp.text or "")
                     if sql:
                         return sql, tokens
-                    break
                 except Exception as e:
                     err_str = str(e)
                     if ("429" in err_str or "RESOURCE_EXHAUSTED" in err_str) and attempt < 2:
@@ -257,8 +245,7 @@ class DynamicSQLGenerator:
                     logger.warning(f"LLM dynamic SQL fallback (keeping client for retry): {e}")
                     break
 
-        fallback_input = f"{evidence_key or ''} {question}".strip()
-        return self.normalize_sql_columns(self._schema_driven_fallback(fallback_input, ctx)), tokens
+        raise RuntimeError("SQL generation requires an initialized GenAI client.")
 
     def generate_for_evidence(
         self,
@@ -275,10 +262,7 @@ class DynamicSQLGenerator:
             )
             return self.generate(question=prompt, context=context, evidence_key=evidence_key)
 
-        goal_with_key = f"{evidence_key or ''} {evidence_goal}".strip()
-        return self.normalize_sql_columns(self._schema_driven_fallback(goal_with_key, context)), {
-            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0
-        }
+        raise RuntimeError("Evidence SQL generation requires an initialized GenAI client.")
 
     def repair_sql(
         self,
@@ -288,9 +272,9 @@ class DynamicSQLGenerator:
         context: Optional[SharedInvestigationContext] = None,
     ) -> Tuple[Optional[str], Dict[str, int]]:
         tokens = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        healed = self.normalize_sql_columns(failed_sql)
-        if healed.strip() != failed_sql.strip():
-            return healed, tokens
+        healed = failed_sql.strip()
+        if not healed:
+            return None, tokens
 
         if self.genai_client:
             try:
@@ -310,127 +294,11 @@ class DynamicSQLGenerator:
                     config=genai_types.GenerateContentConfig(system_instruction=system_inst, temperature=0.0),
                 )
                 tokens = self._extract_usage(resp)
-                fixed = self.normalize_sql_columns(self.extract_sql_block(resp.text or ""))
+                fixed = self.extract_sql_block(resp.text or "")
                 return (fixed or None), tokens
             except Exception as e:
                 logger.warning(f"LLM SQL repair failed: {e}")
         return None, tokens
-
-    def _schema_driven_fallback(self, question: str, ctx: SharedInvestigationContext) -> str:
-        q = (question or "").lower()
-        cust_id = ctx.customer.customer_id
-        if not cust_id:
-            m = re.search(r"\b(C\d{3,5}|C_\d{3,5}|CUST[-_]?\d+|\d{5})\b", question, re.IGNORECASE)
-            if m:
-                cust_id = m.group(1).upper()
-
-        alert_id = ctx.alert.alert_id
-        if not alert_id:
-            am = re.search(r"\b(ALT[-_][A-Za-z0-9\-_]+)\b", question, re.IGNORECASE)
-            if am:
-                alert_id = am.group(1).upper()
-
-        if ("top" in q or "highest" in q) and any(k in q for k in ("revenue", "spend", "purchase", "transaction")):
-            lim = 10
-            m_lim = re.search(r"top\s+(\d+)", q)
-            if m_lim:
-                lim = min(int(m_lim.group(1)), 500)
-            return (
-                "SELECT c.customer_id, c.full_name, c.home_city, m.total_spend AS total_revenue\n"
-                "FROM `card_gold.monthly_card_summary` m\n"
-                "JOIN `card_silver.customers` c ON m.customer_id = c.customer_id\n"
-                "WHERE m.month = '2026-09'\nORDER BY m.total_spend DESC\n"
-                f"LIMIT {lim}"
-            )
-
-        if any(w in q for w in ("monthly_summary", "monthly summary", "monthly spend", "baseline spend", "total_repaid", "repaid_by_others")):
-            where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""
-            return (
-                "SELECT customer_id, month, CAST(summary_month AS STRING) AS summary_month, "
-                "total_spend, total_repaid, cash_repaid, repaid_by_others\n"
-                f"FROM `card_gold.monthly_card_summary`\n{where}\nORDER BY summary_month DESC\nLIMIT 24"
-            ).strip()
-
-        if any(w in q for w in ("security event", "account event", "account_events", "takeover", "password", "phone change", "device")):
-            where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""
-            return (
-                "SELECT event_id, customer_id, event_type, CAST(event_time AS STRING) AS event_time\n"
-                f"FROM `card_silver.account_events`\n{where}\nORDER BY event_time DESC\nLIMIT 50"
-            ).strip()
-
-        if any(w in q for w in ("repayment", "overpay", "payer", "mule", "aml", "cash deposit")):
-            where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""
-            return (
-                "SELECT repayment_id, customer_id, CAST(paid_at AS STRING) AS paid_at, amount, method, payer_name\n"
-                f"FROM `card_silver.card_repayments`\n{where}\nORDER BY paid_at DESC\nLIMIT 50"
-            ).strip()
-
-        if any(w in q for w in ("merchant", "compromise", "cpp", "collusion", "skimming")):
-            if cust_id:
-                return (
-                    "SELECT m.merchant_id, m.merchant_name, m.category, m.merchant_type, m.city, "
-                    "COALESCE(mfl.cards_later_defrauded, 0) AS cards_later_defrauded\n"
-                    "FROM `card_silver.merchants` m\n"
-                    "LEFT JOIN `card_gold.merchant_fraud_links` mfl ON m.merchant_id = mfl.merchant_id\n"
-                    f"WHERE m.merchant_id IN (SELECT DISTINCT merchant_id FROM `card_silver.card_transactions` WHERE customer_id = '{cust_id}')\n"
-                    "LIMIT 25"
-                )
-            return (
-                "SELECT merchant_id, merchant_name, category, city, cards_used, cards_later_defrauded\n"
-                "FROM `card_gold.merchant_fraud_links`\nORDER BY cards_later_defrauded DESC\nLIMIT 25"
-            )
-
-        if "churn" in q:
-            return (
-                "SELECT COUNT(DISTINCT d.customer_id) AS customers_with_disputes, "
-                "(SELECT COUNT(*) FROM `card_silver.customers`) AS total_customers, "
-                "ROUND(COUNT(DISTINCT d.customer_id) * 100.0 / NULLIF((SELECT COUNT(*) FROM `card_silver.customers`), 0), 2) AS churn_dispute_rate_pct\n"
-                "FROM `card_silver.disputes` d WHERE d.status = 'OPEN'"
-            )
-
-        if "dispute" in q or "chargeback" in q or "friendly fraud" in q:
-            where = f"WHERE d.customer_id = '{cust_id}'" if cust_id else ""
-            return (
-                "SELECT d.dispute_id, d.customer_id, d.txn_id, CAST(d.dispute_date AS STRING) AS dispute_date, "
-                "d.reason, d.status, t.merchant_id, t.amount, t.channel\n"
-                f"FROM `card_silver.disputes` d LEFT JOIN `card_silver.card_transactions` t ON d.txn_id = t.txn_id\n"
-                f"{where}\nORDER BY d.dispute_date DESC\nLIMIT 50"
-            ).strip()
-
-        if "note" in q or "travel" in q or "call log" in q:
-            where = f"WHERE customer_id = '{cust_id}'" if cust_id else ""
-            return (
-                "SELECT note_id, customer_id, merchant_id, CAST(note_date AS STRING) AS note_date, note_type, note_text\n"
-                f"FROM `card_silver.notes`\n{where}\nORDER BY note_date DESC\nLIMIT 25"
-            ).strip()
-
-        if cust_id and any(w in q for w in ("purchase", "purchases", "transaction", "transactions", "spend", "history", "velocity", "declined")):
-            return (
-                "SELECT t.txn_id, t.customer_id, c.full_name AS customer_name, t.merchant_id, m.merchant_name, m.category, "
-                "t.amount, t.channel, t.txn_city, t.status, CAST(t.txn_timestamp AS STRING) AS txn_timestamp\n"
-                "FROM `card_silver.card_transactions` t\n"
-                "JOIN `card_silver.customers` c ON t.customer_id = c.customer_id\n"
-                "LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id\n"
-                f"WHERE t.customer_id = '{cust_id}'\nORDER BY t.txn_timestamp DESC\nLIMIT 50"
-            )
-
-        if any(w in q for w in ("policy", "policies", "alert", "alerts", "rule", "rules", "flag", "violation")):
-            if alert_id:
-                return f"SELECT * FROM `card_gold.alerts` WHERE alert_id = '{alert_id}' LIMIT 10"
-            if cust_id:
-                return f"SELECT * FROM `card_gold.alerts` WHERE customer_id = '{cust_id}' ORDER BY alert_date DESC LIMIT 50"
-            return "SELECT alert_id, customer_id, rule_id, alert_date, observed_value, threshold_value, status FROM `card_gold.alerts` ORDER BY alert_date DESC LIMIT 50"
-
-        if cust_id:
-            return f"SELECT * FROM `card_silver.customers` WHERE customer_id = '{cust_id}' LIMIT 1"
-
-        relevant = self.schema_repo.find_relevant_tables(question)
-        if relevant:
-            tbl: TableSchema = relevant[0]
-            cols = ", ".join(c.name for c in tbl.columns[:8])
-            return f"SELECT {cols}\nFROM `{tbl.full_table_name}`\nLIMIT 25"
-
-        return "SELECT alert_id, customer_id, rule_id, alert_date, status FROM `card_gold.alerts` ORDER BY alert_date DESC LIMIT 10"
 
 
 class SlidingWindowRateLimiter:

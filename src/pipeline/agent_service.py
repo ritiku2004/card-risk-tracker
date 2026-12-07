@@ -1,7 +1,7 @@
 """
 src/pipeline/agent_service.py
 AI Card Risk Investigation Agent Service.
-Integrates Google ADK / Gemini 2.5 Flash runner with incremental alert filtering,
+Integrates Google ADK / Gemini 3.5 Flash runner with incremental alert filtering,
 citation guard verification, and execution trace logging into card_gold.agent_runs.
 """
 
@@ -80,7 +80,7 @@ class AgentInvestigationService:
         resolved_batch_id = batch_id or f"AGENT_{uuid4()}"
         logger.info(f"Triggering AI Agent investigation for {len(target_alerts)} alert(s)...")
         if log_cb:
-            log_cb(f"Starting autonomous investigations for {len(target_alerts)} alert(s) using Gemini 2.5 Flash...")
+            log_cb(f"Starting autonomous investigations for {len(target_alerts)} alert(s) using Gemini 3.5 Flash...")
 
         # Execute investigation loop
         for idx, alert_id in enumerate(target_alerts, 1):

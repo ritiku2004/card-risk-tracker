@@ -59,7 +59,7 @@ def load_agent_config(config_path: str = "config/agent_config.yaml") -> Dict[str
 class ADKRiskInvestigationAgent:
     """
     Official Google ADK Risk Investigation Agent.
-    Coordinates Gemini 2.5 Flash function-calling over BigQuery read-only tools
+    Coordinates Gemini 3.5 Flash function-calling over BigQuery read-only tools
     via the official `google.adk` framework runtime.
     """
 
@@ -69,7 +69,7 @@ class ADKRiskInvestigationAgent:
 
         self.name = agent_cfg.get("name", "card_risk_investigator")
         self.app_name = agent_cfg.get("app_name", "card_risk_tracker")
-        self.model_name = agent_cfg.get("model", "gemini-2.5-flash")
+        self.model_name = agent_cfg.get("model", "gemini-3.5-flash")
         self.temperature = float(agent_cfg.get("temperature", 0.0))
         self.seed = int(agent_cfg.get("seed", 42))
         self.max_tool_steps = agent_cfg.get("max_tool_steps", 12)

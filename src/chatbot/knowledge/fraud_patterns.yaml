@@ -19,20 +19,6 @@ fraud_patterns:
       - "Inspect card_silver.account_events for recent security modifications."
       - "Compare card_silver.card_transactions against card_gold.customer_profile baseline cities and categories."
       - "Review card_silver.notes for customer contact or lost-card reports."
-    sql_investigation_patterns:
-      - |
-        SELECT event_id, event_type, event_time
-        FROM `card_silver.account_events`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY event_time DESC
-        LIMIT 50
-      - |
-        SELECT t.txn_id, t.amount, t.channel, t.txn_city, t.txn_timestamp, t.status, m.merchant_name, m.category
-        FROM `card_silver.card_transactions` t
-        LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id
-        WHERE t.customer_id = '{customer_id}'
-        ORDER BY t.txn_timestamp DESC
-        LIMIT 50
 
   - id: "CARD_TESTING"
     name: "Card Testing"
@@ -53,13 +39,6 @@ fraud_patterns:
       - "Inspect authorization status distribution (APPROVED vs DECLINED) in card_silver.card_transactions."
       - "Check card_silver.cards for card status and multiple active/reissued cards."
       - "Evaluate time gaps and amounts across consecutive transactions."
-    sql_investigation_patterns:
-      - |
-        SELECT txn_id, amount, status, channel, merchant_id, txn_timestamp
-        FROM `card_silver.card_transactions`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY txn_timestamp DESC
-        LIMIT 100
 
   - id: "FRIENDLY_FRAUD"
     name: "Friendly Fraud"
@@ -80,14 +59,6 @@ fraud_patterns:
       - "Query card_silver.disputes for prior dispute volume, reasons, and REJECTED history."
       - "Cross-reference disputed txn_id against card_silver.card_transactions and merchant history."
       - "Inspect card_silver.account_events and card_silver.notes for lost/stolen reports."
-    sql_investigation_patterns:
-      - |
-        SELECT d.dispute_id, d.txn_id, d.dispute_date, d.reason, d.status, t.merchant_id, t.amount, t.channel
-        FROM `card_silver.disputes` d
-        LEFT JOIN `card_silver.card_transactions` t ON d.txn_id = t.txn_id
-        WHERE d.customer_id = '{customer_id}'
-        ORDER BY d.dispute_date DESC
-        LIMIT 50
 
   - id: "SYNTHETIC_IDENTITY_FRAUD"
     name: "Synthetic Identity Fraud"
@@ -105,12 +76,6 @@ fraud_patterns:
     evidence_collection_strategy:
       - "Inspect card_silver.customers tenure, monthly_income, and credit_limit."
       - "Compare monthly_card_summary totals against income and repayment sources."
-    sql_investigation_patterns:
-      - |
-        SELECT customer_id, full_name, occupation, monthly_income, credit_limit, customer_since
-        FROM `card_silver.customers`
-        WHERE customer_id = '{customer_id}'
-        LIMIT 1
 
   - id: "DEVICE_SHARING_FRAUD"
     name: "Device Sharing Fraud"
@@ -127,13 +92,6 @@ fraud_patterns:
     evidence_collection_strategy:
       - "Check card_gold.merchant_fraud_links for merchants visited by the customer."
       - "Review card_silver.card_transactions and card_silver.account_events timelines."
-    sql_investigation_patterns:
-      - |
-        SELECT mfl.merchant_id, mfl.merchant_name, mfl.city, mfl.cards_used, mfl.cards_later_defrauded
-        FROM `card_gold.merchant_fraud_links` mfl
-        JOIN `card_silver.card_transactions` t ON mfl.merchant_id = t.merchant_id
-        WHERE t.customer_id = '{customer_id}' AND mfl.cards_later_defrauded > 0
-        LIMIT 25
 
   - id: "PROMO_ABUSE"
     name: "Promo Abuse"
@@ -148,14 +106,6 @@ fraud_patterns:
       - "Are there high-frequency repeat purchases at a single merchant?"
     evidence_collection_strategy:
       - "Group card_silver.card_transactions by merchant_id and amount for the customer."
-    sql_investigation_patterns:
-      - |
-        SELECT merchant_id, amount, COUNT(*) AS txn_count, MIN(txn_timestamp) AS first_seen, MAX(txn_timestamp) AS last_seen
-        FROM `card_silver.card_transactions`
-        WHERE customer_id = '{customer_id}'
-        GROUP BY merchant_id, amount
-        ORDER BY txn_count DESC
-        LIMIT 25
 
   - id: "MULE_ACTIVITY"
     name: "Mule Activity"
@@ -174,13 +124,6 @@ fraud_patterns:
       - "Inspect card_silver.card_repayments for payer_name, method, and amount structuring."
       - "Review card_gold.monthly_card_summary for repaid_by_others and cash_repaid."
       - "Check card_silver.notes for refund or payout requests."
-    sql_investigation_patterns:
-      - |
-        SELECT repayment_id, paid_at, amount, method, payer_name
-        FROM `card_silver.card_repayments`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY paid_at DESC
-        LIMIT 50
 
   - id: "VELOCITY_FRAUD"
     name: "Velocity Fraud"
@@ -198,14 +141,6 @@ fraud_patterns:
     evidence_collection_strategy:
       - "Inspect chronological card_silver.card_transactions with city and channel."
       - "Check card_silver.notes for travel notifications and card_gold.merchant_fraud_links for skimming links."
-    sql_investigation_patterns:
-      - |
-        SELECT t.txn_id, t.txn_timestamp, t.txn_city, t.channel, t.amount, t.status, m.merchant_name, m.category
-        FROM `card_silver.card_transactions` t
-        LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id
-        WHERE t.customer_id = '{customer_id}'
-        ORDER BY t.txn_timestamp DESC
-        LIMIT 50
 
   - id: "FIRST_PARTY_FRAUD"
     name: "First Party Fraud"
@@ -222,13 +157,6 @@ fraud_patterns:
     evidence_collection_strategy:
       - "Compare card_gold.monthly_card_summary spend vs repayments against credit_limit."
       - "Check card_silver.disputes and card_silver.account_events."
-    sql_investigation_patterns:
-      - |
-        SELECT summary_month, month, total_spend, total_repaid, cash_repaid, repaid_by_others
-        FROM `card_gold.monthly_card_summary`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY summary_month DESC
-        LIMIT 12
 
   - id: "MERCHANT_COLLUSION"
     name: "Merchant Collusion"
@@ -244,13 +172,6 @@ fraud_patterns:
       - "Does card_gold.merchant_fraud_links show cards_later_defrauded > 0?"
     evidence_collection_strategy:
       - "Join card_silver.card_transactions with card_silver.merchants and card_gold.merchant_fraud_links."
-    sql_investigation_patterns:
-      - |
-        SELECT m.merchant_id, m.merchant_name, m.merchant_type, m.category, m.onboarded_date, COALESCE(mfl.cards_later_defrauded, 0) AS cards_later_defrauded
-        FROM `card_silver.merchants` m
-        LEFT JOIN `card_gold.merchant_fraud_links` mfl ON m.merchant_id = mfl.merchant_id
-        WHERE m.merchant_id IN (SELECT DISTINCT merchant_id FROM `card_silver.card_transactions` WHERE customer_id = '{customer_id}')
-        LIMIT 25
 
   - id: "REFUND_ABUSE"
     name: "Refund Abuse"
@@ -265,13 +186,6 @@ fraud_patterns:
       - "Are there support notes asking for credit balance refunds?"
     evidence_collection_strategy:
       - "Inspect card_silver.notes for refund requests and card_silver.card_repayments for excess inflows."
-    sql_investigation_patterns:
-      - |
-        SELECT note_id, note_date, note_type, note_text
-        FROM `card_silver.notes`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY note_date DESC
-        LIMIT 25
 
   - id: "BONUS_ABUSE"
     name: "Bonus Abuse"
@@ -285,13 +199,6 @@ fraud_patterns:
       - "Is there cyclical spend followed immediately by large repayments?"
     evidence_collection_strategy:
       - "Review monthly_card_summary spend vs total_repaid ratio."
-    sql_investigation_patterns:
-      - |
-        SELECT month, total_spend, total_repaid
-        FROM `card_gold.monthly_card_summary`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY summary_month DESC
-        LIMIT 6
 
   - id: "AML_SUSPICIOUS_BEHAVIOUR"
     name: "AML Suspicious Behaviour"
@@ -309,10 +216,3 @@ fraud_patterns:
       - "Did legitimate purchases follow the overpayment?"
     evidence_collection_strategy:
       - "Inspect card_silver.card_repayments, card_gold.monthly_card_summary, and card_silver.notes."
-    sql_investigation_patterns:
-      - |
-        SELECT repayment_id, paid_at, amount, method, payer_name
-        FROM `card_silver.card_repayments`
-        WHERE customer_id = '{customer_id}'
-        ORDER BY paid_at DESC
-        LIMIT 50

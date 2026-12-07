@@ -1,0 +1,3 @@
+Customer ID: C2006
+Note ID: NOTE_9003
+Branch flagged multiple cash repayments just under 50k INR from unrelated third parties.

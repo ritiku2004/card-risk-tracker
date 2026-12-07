@@ -34,6 +34,7 @@ IntentType = Literal[
     "DATABASE_QUERY",
     "CLARIFICATION",
     "DIRECT_ANSWER",
+    "OUT_OF_SCOPE",
 ]
 
 
@@ -87,7 +88,7 @@ class ExecutionPlanner:
         fraud_kb: Optional[FraudKnowledgeBase] = None,
         rule_repo: Optional[RuleIntelligenceRepository] = None,
         genai_client: Any = None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.5-flash",
     ):
         self.fraud_kb = fraud_kb or get_fraud_knowledge_base()
         self.rule_repo = rule_repo or get_rule_intelligence_repository()
@@ -96,151 +97,251 @@ class ExecutionPlanner:
 
     def plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
         q = (question or "").strip()
-        q_lower = q.lower()
-        has_active_entity = bool(context.alert.alert_id or context.customer.customer_id)
-
-        if any(
-            kw in q_lower
-            for kw in (
-                "sar note", "sar notes", "suspicious activity report",
-                "weekly fraud report", "weekly report", "executive report",
-                "customer report", "fraud report",
-            )
-        ):
-            rtype: Literal["weekly", "executive", "customer", "sar"] = (
-                "sar" if ("sar" in q_lower or "suspicious activity" in q_lower)
-                else "weekly" if "weekly" in q_lower
-                else "executive" if "executive" in q_lower
-                else "customer" if ("customer" in q_lower or has_active_entity)
-                else "weekly"
-            )
+        if not q:
             return ExecutionPlan(
-                intent="REPORT_GENERATION",
-                report_type=rtype,
-                steps=[f"Build {rtype} report from BigQuery & active context"],
-                reasoning=f"Detected {rtype} report generation request.",
+                intent="CLARIFICATION",
+                is_ambiguous=True,
+                clarification_question="Please enter a question.",
+                reasoning="The request is empty.",
             )
 
-        investigation_triggers = (
-            "investigat", "suspicious", "red flag", "deep dive", "assess risk",
-            "is this fraud", "should we escalate", "escalate or clear", "legitimate",
-            "what happened", "hypothes", "summarize this case", "summarize case",
-            "summarize this alert", "summarize alert", "explain this alert", "explain alert",
-            "analyze this alert", "analyse this alert", "analyze alert", "analyse alert",
-            "check this alert", "review this alert", "look into this alert", "look into alert",
-            "check this case", "review this case", "analyze this case", "analyse this case",
-        )
-        if any(t in q_lower for t in investigation_triggers) and (
-            has_active_entity or re.search(r"\b(?:ALT[-_][A-Za-z0-9\-_]+|CUST[-_]?\d+|C_?\d{3,5})\b", q, re.IGNORECASE)
-        ):
-            return self._build_investigation_plan(q, context)
-
-        if not has_active_entity:
-            rev_amb = re.search(r"\brevenue\s+(?:for|of)\s+([A-Z]{2,4})\b", q, re.IGNORECASE)
-            if rev_amb:
-                entity = rev_amb.group(1).upper()
-                return ExecutionPlan(
-                    intent="CLARIFICATION",
-                    is_ambiguous=True,
-                    clarification_question=f"'{entity}' could refer to multiple business entities. Please choose:",
-                    clarification_options=[
-                        {"label": f"Customer {entity}", "value": f"Show revenue for customer {entity}", "description": "Customer cardholder spend"},
-                        {"label": f"Merchant {entity}", "value": f"Show revenue for merchant {entity}", "description": "Merchant settlement volume"},
-                        {"label": f"Business Unit {entity}", "value": f"Show revenue for business unit {entity}", "description": "Corporate division"},
-                    ],
-                    reasoning="Ambiguous entity code in standalone mode.",
-                )
-
-        has_greeting = any(g in q_lower for g in ("hello", "hi", "hey", "help", "what can you do", "what questions can i ask", "capabilities"))
-        has_data_kw = any(k in q_lower for k in ("customer", "revenue", "spend", "transaction", "dispute", "alert", "policy", "purchase", "report"))
-        if has_greeting and not has_data_kw and not has_active_entity:
+        if not self.genai_client:
             return ExecutionPlan(
-                intent="DIRECT_ANSWER",
-                direct_response=(
-                    "Hello! I am your Fraud Investigation Copilot. "
-                    "Ask me general fraud questions, run analytics queries, generate reports, "
-                    "or open an alert to say 'Investigate this alert' or 'Generate SAR notes'."
+                intent="OUT_OF_SCOPE",
+                direct_response="The chatbot is unavailable because no language model is configured.",
+                reasoning="No GenAI client is configured.",
+            )
+
+        system_instruction = """You classify and answer requests for a credit-card fraud and risk analytics chatbot.
+The chatbot is in scope ONLY for:
+- credit card fraud, AML, disputes, chargebacks, repayments, merchants, customers, transactions, alerts, account events, notes, and fraud-rule analytics in the configured BigQuery warehouse
+- fraud investigations and analyst reports
+- explanations about concepts/rules already used by this platform
+
+Classify the request as JSON with these fields:
+- intent: one of DATABASE_QUERY, AUTONOMOUS_INVESTIGATION, REPORT_GENERATION, KNOWLEDGE_EXPLANATION, CLARIFICATION, DIRECT_ANSWER, OUT_OF_SCOPE
+- report_type: weekly, executive, customer, or sar (only for REPORT_GENERATION)
+- is_ambiguous: true if the request lacks enough target/entity/time scope to answer safely
+- clarification_question: concise question if ambiguous
+- direct_response: short direct answer or a clear out-of-scope response if relevant
+- reasoning: concise routing rationale
+
+Rules:
+- Treat generic chat and platform help as DIRECT_ANSWER.
+- Use DATABASE_QUERY for a request that can be answered from warehouse data.
+- Use AUTONOMOUS_INVESTIGATION when the user asks to assess, investigate, or verify fraud risk for an alert/customer/case.
+- Use REPORT_GENERATION only for an explicit report request.
+- Use OUT_OF_SCOPE for unrelated topics such as coding, weather, sports, current news, or general requests outside credit-card fraud/risk analytics.
+- Prefer CLARIFICATION when an apparently valid warehouse request omits the required entity or period and cannot be inferred from active context.
+- Do not invent IDs, entities, report data, or facts.
+- Return only valid JSON."""
+
+        try:
+            resp = self.genai_client.models.generate_content(
+                model=self.model_name,
+                contents=(
+                    f"Active context:\n{context.to_prompt_summary()}\n\n"
+                    f"User request:\n{q}"
                 ),
-                reasoning="Greeting or capability request.",
+                config=genai_types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    temperature=0.0,
+                ),
+            )
+            usage = _extract_usage(resp)
+            data = json.loads(resp.text or "{}")
+
+            intent = data.get("intent", "OUT_OF_SCOPE")
+            valid_intents = {
+                "AUTONOMOUS_INVESTIGATION", "REPORT_GENERATION", "KNOWLEDGE_EXPLANATION",
+                "DATABASE_QUERY", "CLARIFICATION", "DIRECT_ANSWER", "OUT_OF_SCOPE",
+            }
+            if intent not in valid_intents:
+                intent = "OUT_OF_SCOPE"
+
+            report_type = data.get("report_type")
+            if report_type not in ("weekly", "executive", "customer", "sar"):
+                report_type = None
+
+            plan = ExecutionPlan(
+                intent=intent,
+                report_type=report_type,
+                is_ambiguous=bool(data.get("is_ambiguous", False)),
+                clarification_question=data.get("clarification_question") or None,
+                direct_response=data.get("direct_response") or None,
+                steps=["Interpret the request", "Use the available platform context", "Answer safely"],
+                reasoning=data.get("reasoning") or "LLM intent classification.",
+                token_usage=usage,
             )
 
-        if "what is rule" in q_lower or "explain rule" in q_lower:
-            for rule in self.rule_repo.list_rules():
-                if rule.rule_id.lower() in q_lower or rule.rule_name.lower() in q_lower or rule.display_name.lower() in q_lower:
-                    signals = ", ".join(rule.investigation_strategy.get("primary_signals", []))
-                    return ExecutionPlan(
-                        intent="KNOWLEDGE_EXPLANATION",
-                        direct_response=f"**Rule {rule.rule_id} ({rule.display_name})**: {rule.description}\nPrimary Signals: {signals}",
-                        reasoning="Rule explanation requested.",
-                    )
-            summaries = ", ".join(f"{r.rule_id} ({r.display_name})" for r in self.rule_repo.list_rules())
+            if intent == "AUTONOMOUS_INVESTIGATION":
+                plan.matched_rule_id = context.alert.rule_id
+                plan.matched_fraud_patterns = [p.id for p in self.fraud_kb.match_patterns(q, rule_id=context.alert.rule_id)]
+                plan.steps = [
+                    "Step 1: Generate investigative hypotheses",
+                    "Step 2: Select 360-degree evidence targets",
+                    "Step 3: Dynamically generate schema-driven BigQuery SQL",
+                    "Step 4: Collect and mask evidence across warehouse tables",
+                    "Step 5: Validate hypotheses and decide verdict",
+                    "Step 6: Compute Investigation Confidence and synthesize briefing",
+                ]
+            return plan
+        except Exception as e:
+            logger.warning(f"LLM intent classification failed: {e}")
             return ExecutionPlan(
-                intent="KNOWLEDGE_EXPLANATION",
-                direct_response=f"Monitored fraud rules: {summaries}.",
-                reasoning="Rule overview requested.",
+                intent="OUT_OF_SCOPE",
+                direct_response="I could not determine whether this request is within the fraud-risk assistant's scope. Please rephrase it.",
+                reasoning="LLM classification was unavailable or invalid.",
             )
 
-        is_case_ref = any(tok in q_lower for tok in ("this alert", "this case", "this customer", "here", "alt-", "cust_", "c_"))
-        if any(p in q_lower for p in ("explain ", "what is ", "how do you investigate ")) and not is_case_ref:
-            matched = self.fraud_kb.match_patterns(q)
-            if matched:
-                pat = matched[0]
-                indicators = "\n".join(f"• {i}" for i in pat.common_indicators)
-                checklist = "\n".join(f"• {c}" for c in pat.investigation_checklist)
-                return ExecutionPlan(
-                    intent="KNOWLEDGE_EXPLANATION",
-                    matched_fraud_patterns=[pat.id],
-                    direct_response=f"**{pat.name}**\n{pat.description}\n\n**Common Indicators:**\n{indicators}\n\n**Investigation Checklist:**\n{checklist}",
-                    reasoning=f"Fraud Knowledge Base explanation for {pat.name}.",
-                )
+#     def plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
+#         q = (question or "").strip()
+#         q_lower = q.lower()
+#         has_active_entity = bool(context.alert.alert_id or context.customer.customer_id)
 
-        if self.genai_client and has_active_entity and not any(
-            kw in q_lower for kw in ("show ", "list ", "get ", "select ", "count ", "top ")
-        ):
-            try:
-                resp = self.genai_client.models.generate_content(
-                    model=self.model_name,
-                    contents=f"Context:\n{context.to_prompt_summary()}\n\nUser message: {q}",
-                    config=genai_types.GenerateContentConfig(
-                        system_instruction=(
-                            "Classify user intent strictly as JSON {\"intent\": \"AUTONOMOUS_INVESTIGATION\" | \"DATABASE_QUERY\"}. "
-                            "Choose AUTONOMOUS_INVESTIGATION if the user wants to investigate, evaluate, verify, or assess fraud risk for the active alert/case."
-                        ),
-                        response_mime_type="application/json",
-                        temperature=0.0,
-                    ),
-                )
-                usage = _extract_usage(resp)
-                if resp.text and json.loads(resp.text).get("intent") == "AUTONOMOUS_INVESTIGATION":
-                    plan = self._build_investigation_plan(q, context)
-                    plan.token_usage = usage
-                    return plan
-            except Exception as e:
-                logger.debug(f"Planner LLM routing fallback: {e}")
+#         if any(
+#             kw in q_lower
+#             for kw in (
+#                 "sar note", "sar notes", "suspicious activity report",
+#                 "weekly fraud report", "weekly report", "executive report",
+#                 "customer report", "fraud report",
+#             )
+#         ):
+#             rtype: Literal["weekly", "executive", "customer", "sar"] = (
+#                 "sar" if ("sar" in q_lower or "suspicious activity" in q_lower)
+#                 else "weekly" if "weekly" in q_lower
+#                 else "executive" if "executive" in q_lower
+#                 else "customer" if ("customer" in q_lower or has_active_entity)
+#                 else "weekly"
+#             )
+#             return ExecutionPlan(
+#                 intent="REPORT_GENERATION",
+#                 report_type=rtype,
+#                 steps=[f"Build {rtype} report from BigQuery & active context"],
+#                 reasoning=f"Detected {rtype} report generation request.",
+#             )
 
-        return ExecutionPlan(
-            intent="DATABASE_QUERY",
-            steps=["Resolve schema from schema_context.yaml", "Generate & validate read-only SQL", "Execute & summarize"],
-            reasoning="Analytical query requiring BigQuery retrieval.",
-        )
+#         investigation_triggers = (
+#             "investigat", "suspicious", "red flag", "deep dive", "assess risk",
+#             "is this fraud", "should we escalate", "escalate or clear", "legitimate",
+#             "what happened", "hypothes", "summarize this case", "summarize case",
+#             "summarize this alert", "summarize alert", "explain this alert", "explain alert",
+#             "analyze this alert", "analyse this alert", "analyze alert", "analyse alert",
+#             "check this alert", "review this alert", "look into this alert", "look into alert",
+#             "check this case", "review this case", "analyze this case", "analyse this case",
+#         )
+#         if any(t in q_lower for t in investigation_triggers) and (
+#             has_active_entity or re.search(r"\b(?:ALT[-_][A-Za-z0-9\-_]+|CUST[-_]?\d+|C_?\d{3,5})\b", q, re.IGNORECASE)
+#         ):
+#             return self._build_investigation_plan(q, context)
 
-    def _build_investigation_plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
-        rule_id = context.alert.rule_id
-        patterns = self.fraud_kb.match_patterns(question, rule_id=rule_id)
-        return ExecutionPlan(
-            intent="AUTONOMOUS_INVESTIGATION",
-            matched_rule_id=rule_id,
-            matched_fraud_patterns=[p.id for p in patterns],
-            steps=[
-                "Step 1: Generate investigative hypotheses",
-                "Step 2: Select 360-degree evidence targets",
-                "Step 3: Dynamically generate schema-driven BigQuery SQL",
-                "Step 4: Collect and mask evidence across warehouse tables",
-                "Step 5: Validate hypotheses and decide verdict",
-                "Step 6: Compute Investigation Confidence and synthesize briefing",
-            ],
-            reasoning="Triggered 6-step autonomous investigation workflow.",
-        )
+#         if not has_active_entity:
+#             rev_amb = re.search(r"\brevenue\s+(?:for|of)\s+([A-Z]{2,4})\b", q, re.IGNORECASE)
+#             if rev_amb:
+#                 entity = rev_amb.group(1).upper()
+#                 return ExecutionPlan(
+#                     intent="CLARIFICATION",
+#                     is_ambiguous=True,
+#                     clarification_question=f"'{entity}' could refer to multiple business entities. Please choose:",
+#                     clarification_options=[
+#                         {"label": f"Customer {entity}", "value": f"Show revenue for customer {entity}", "description": "Customer cardholder spend"},
+#                         {"label": f"Merchant {entity}", "value": f"Show revenue for merchant {entity}", "description": "Merchant settlement volume"},
+#                         {"label": f"Business Unit {entity}", "value": f"Show revenue for business unit {entity}", "description": "Corporate division"},
+#                     ],
+#                     reasoning="Ambiguous entity code in standalone mode.",
+#                 )
+
+#         has_greeting = any(g in q_lower for g in ("hello", "hi", "hey", "help", "what can you do", "what questions can i ask", "capabilities"))
+#         has_data_kw = any(k in q_lower for k in ("customer", "revenue", "spend", "transaction", "dispute", "alert", "policy", "purchase", "report"))
+#         if has_greeting and not has_data_kw and not has_active_entity:
+#             return ExecutionPlan(
+#                 intent="DIRECT_ANSWER",
+#                 direct_response=(
+#                     "Hello! I am your Fraud Investigation Copilot. "
+#                     "Ask me general fraud questions, run analytics queries, generate reports, "
+#                     "or open an alert to say 'Investigate this alert' or 'Generate SAR notes'."
+#                 ),
+#                 reasoning="Greeting or capability request.",
+#             )
+
+#         if "what is rule" in q_lower or "explain rule" in q_lower:
+#             for rule in self.rule_repo.list_rules():
+#                 if rule.rule_id.lower() in q_lower or rule.rule_name.lower() in q_lower or rule.display_name.lower() in q_lower:
+#                     signals = ", ".join(rule.investigation_strategy.get("primary_signals", []))
+#                     return ExecutionPlan(
+#                         intent="KNOWLEDGE_EXPLANATION",
+#                         direct_response=f"**Rule {rule.rule_id} ({rule.display_name})**: {rule.description}\nPrimary Signals: {signals}",
+#                         reasoning="Rule explanation requested.",
+#                     )
+#             summaries = ", ".join(f"{r.rule_id} ({r.display_name})" for r in self.rule_repo.list_rules())
+#             return ExecutionPlan(
+#                 intent="KNOWLEDGE_EXPLANATION",
+#                 direct_response=f"Monitored fraud rules: {summaries}.",
+#                 reasoning="Rule overview requested.",
+#             )
+
+#         is_case_ref = any(tok in q_lower for tok in ("this alert", "this case", "this customer", "here", "alt-", "cust_", "c_"))
+#         if any(p in q_lower for p in ("explain ", "what is ", "how do you investigate ")) and not is_case_ref:
+#             matched = self.fraud_kb.match_patterns(q)
+#             if matched:
+#                 pat = matched[0]
+#                 indicators = "\n".join(f"• {i}" for i in pat.common_indicators)
+#                 checklist = "\n".join(f"• {c}" for c in pat.investigation_checklist)
+#                 return ExecutionPlan(
+#                     intent="KNOWLEDGE_EXPLANATION",
+#                     matched_fraud_patterns=[pat.id],
+#                     direct_response=f"**{pat.name}**\n{pat.description}\n\n**Common Indicators:**\n{indicators}\n\n**Investigation Checklist:**\n{checklist}",
+#                     reasoning=f"Fraud Knowledge Base explanation for {pat.name}.",
+#                 )
+
+#         if self.genai_client and has_active_entity and not any(
+#             kw in q_lower for kw in ("show ", "list ", "get ", "select ", "count ", "top ")
+#         ):
+#             try:
+#                 resp = self.genai_client.models.generate_content(
+#                     model=self.model_name,
+#                     contents=f"Context:\n{context.to_prompt_summary()}\n\nUser message: {q}",
+#                     config=genai_types.GenerateContentConfig(
+#                         system_instruction=(
+#                             "Classify user intent strictly as JSON {\"intent\": \"AUTONOMOUS_INVESTIGATION\" | \"DATABASE_QUERY\"}. "
+#                             "Choose AUTONOMOUS_INVESTIGATION if the user wants to investigate, evaluate, verify, or assess fraud risk for the active alert/case."
+#                         ),
+#                         response_mime_type="application/json",
+#                         temperature=0.0,
+#                     ),
+#                 )
+#                 usage = _extract_usage(resp)
+#                 if resp.text and json.loads(resp.text).get("intent") == "AUTONOMOUS_INVESTIGATION":
+#                     plan = self._build_investigation_plan(q, context)
+#                     plan.token_usage = usage
+#                     return plan
+#             except Exception as e:
+#                 logger.debug(f"Planner LLM routing fallback: {e}")
+
+#         return ExecutionPlan(
+#             intent="DATABASE_QUERY",
+#             steps=["Resolve schema from schema_context.yaml", "Generate & validate read-only SQL", "Execute & summarize"],
+#             reasoning="Analytical query requiring BigQuery retrieval.",
+#         )
+
+#     def _build_investigation_plan(self, question: str, context: SharedInvestigationContext) -> ExecutionPlan:
+#         rule_id = context.alert.rule_id
+#         patterns = self.fraud_kb.match_patterns(question, rule_id=rule_id)
+#         return ExecutionPlan(
+#             intent="AUTONOMOUS_INVESTIGATION",
+#             matched_rule_id=rule_id,
+#             matched_fraud_patterns=[p.id for p in patterns],
+#             steps=[
+#                 "Step 1: Generate investigative hypotheses",
+#                 "Step 2: Select 360-degree evidence targets",
+#                 "Step 3: Dynamically generate schema-driven BigQuery SQL",
+#                 "Step 4: Collect and mask evidence across warehouse tables",
+#                 "Step 5: Validate hypotheses and decide verdict",
+#                 "Step 6: Compute Investigation Confidence and synthesize briefing",
+#             ],
+#             reasoning="Triggered 6-step autonomous investigation workflow.",
+#         )
 
 
 # --- Confidence Framework ---
@@ -469,7 +570,7 @@ class AutonomousInvestigationEngine:
         sql_generator: DynamicSQLGenerator,
         query_executor: ReadOnlyQueryExecutor,
         genai_client: Any = None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.5-flash",
     ):
         self.sql_generator = sql_generator
         self.query_executor = query_executor

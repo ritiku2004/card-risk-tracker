@@ -1,0 +1,3 @@
+event_id,customer_id,event_type,event_timestamp,details
+EVT-0001,C2001,DEVICE_CHANGE,2026-09-06 19:00:00,New unrecognized Android device registered from Dubai IP
+EVT-0002,C2005,PHONE_EMAIL_CHANGE,2026-09-09 10:05:00,Phone and email updated from unrecognized IP

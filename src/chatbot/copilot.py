@@ -55,6 +55,19 @@ def resolve_region() -> str:
     return "asia-south1"
 
 
+def load_chatbot_model_name() -> str:
+    try:
+        import yaml
+        with open("config/agent_config.yaml", "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f) or {}
+        model = config.get("analyst_chatbot", {}).get("model")
+        if isinstance(model, str) and model.strip():
+            return model.strip()
+    except Exception:
+        pass
+    return "gemini-3.5-flash"
+
+
 def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
     return round((prompt_tokens / 1_000_000.0) * 0.15 + (completion_tokens / 1_000_000.0) * 0.60, 6)
 
@@ -142,11 +155,11 @@ class FraudCopilotService:
         self.memory = ConversationMemoryStore()
 
         self.region = resolve_region()
-        chosen = os.environ.get("GEMINI_MODEL") or model_name
-        self.model_name = "gemini-2.5-flash" if "3.5" in chosen else chosen
+        chosen = os.environ.get("GEMINI_MODEL") or load_chatbot_model_name() or model_name
+        self.model_name = chosen
         self.genai_client = self._init_genai_client()
 
-        self.context_engine = ContextEngine(query_runner=self._context_query_runner)
+        self.context_engine = ContextEngine()
         self.planner = ExecutionPlanner(
             fraud_kb=self.fraud_kb, rule_repo=self.rule_repo,
             genai_client=self.genai_client, model_name=self.model_name,
@@ -158,7 +171,10 @@ class FraudCopilotService:
             sql_generator=self.sql_generator, query_executor=self.query_executor,
             genai_client=self.genai_client, model_name=self.model_name,
         )
-        self.report_generator = ReportGenerator(query_executor=self.query_executor)
+        self.report_generator = ReportGenerator(
+            query_executor=self.query_executor,
+            sql_generator=self.sql_generator,
+        )
 
     def _init_genai_client(self) -> Optional[GenAIClient]:
         api_key = os.environ.get("GEMINI_API_KEY")
@@ -175,12 +191,6 @@ class FraudCopilotService:
         except Exception as e:
             logger.info(f"Copilot GenAI Client running in deterministic fallback mode: {e}")
         return None
-
-    def _context_query_runner(self, sql: str) -> List[Dict[str, Any]]:
-        rows, _, _ = self.query_executor.execute_readonly_query(
-            sql=sql, user_question="context_enrichment", request_limit=50, mask_pii=True
-        )
-        return rows
 
     def process_request(self, request: CopilotRequest) -> CopilotResponse:
         t_start = time.perf_counter()
@@ -350,7 +360,11 @@ class FraudCopilotService:
         if plan.intent == "REPORT_GENERATION":
             rtype = plan.report_type or "weekly"
             t_rep = time.perf_counter()
-            report = self.report_generator.generate(report_type=rtype, context=shared_ctx, customer_id=shared_ctx.customer.customer_id)
+            report = self.report_generator.generate(
+                report_type=rtype,
+                context=shared_ctx,
+                user_question=question,
+            )
             rep_ms = round((time.perf_counter() - t_rep) * 1000, 2)
             total_ms = round((time.perf_counter() - t_start) * 1000, 2)
             audit = self.audit_store.record(

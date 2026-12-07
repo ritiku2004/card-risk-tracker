@@ -1,0 +1,2 @@
+dispute_id,customer_id,txn_id,reason,status,dispute_date
+D-0001,C2005,TXN-00613,ACCOUNT_TAKEOVER_UNAUTHORIZED,OPEN,2026-09-09

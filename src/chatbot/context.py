@@ -6,15 +6,13 @@ and Historical Investigation context from UI page state and BigQuery data.
 
 import logging
 import re
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from src.chatbot.guardrails import PIIMasker
 from src.chatbot.knowledge import get_rule_intelligence_repository
 
 logger = logging.getLogger("card_risk.chatbot.context")
-
-QueryRunnerFn = Callable[[str], List[Dict[str, Any]]]
 
 PageType = Literal[
     "standalone",
@@ -116,20 +114,13 @@ def _safe_id(val: Optional[str]) -> Optional[str]:
 
 
 class ContextEngine:
-    """Builds SharedInvestigationContext automatically from UI context and warehouse lookups."""
+    """Builds investigation context from UI state and inline page data only.
 
-    def __init__(self, query_runner: Optional[QueryRunnerFn] = None):
-        self._query_runner = query_runner
+    Warehouse data is resolved later by the LLM-generated, safety-validated SQL path.
+    """
+
+    def __init__(self, query_runner: Optional[Any] = None):
         self.rule_repo = get_rule_intelligence_repository()
-
-    def _run_safe(self, sql: str) -> List[Dict[str, Any]]:
-        if not self._query_runner:
-            return []
-        try:
-            return self._query_runner(sql) or []
-        except Exception as e:
-            logger.debug(f"Context lookup skipped: {e}")
-            return []
 
     def build_context(
         self,
@@ -143,232 +134,70 @@ class ContextEngine:
         customer_id = _safe_id(ctx_input.customer_id or inline.get("customer_id"))
         merchant_id = _safe_id(ctx_input.merchant_id or inline.get("merchant_id"))
 
-        if not alert_id:
-            m = re.search(r"\b(ALT[-_][A-Za-z0-9\-_]+)\b", question, re.IGNORECASE)
-            if m:
-                alert_id = _safe_id(m.group(1).upper())
-        if not customer_id:
-            m = re.search(r"\b(CUST[-_]?\d+|C_?\d{3,5})\b", question, re.IGNORECASE)
-            if m:
-                customer_id = _safe_id(m.group(1).upper())
-
-        is_context_aware = ctx_input.page_type != "standalone" or bool(alert_id or customer_id or inline)
         shared = SharedInvestigationContext(
-            mode="context_aware" if is_context_aware else "standalone",
+            mode="context_aware" if ctx_input.page_type != "standalone" or bool(alert_id or customer_id or merchant_id or inline) else "standalone",
             page_type=ctx_input.page_type,
         )
 
-        if alert_id or inline.get("rule_id"):
-            shared.alert = self._load_alert_context(alert_id, inline, shared.context_sources)
-            if not customer_id and inline.get("customer_id"):
-                customer_id = _safe_id(inline.get("customer_id"))
-            if not customer_id and shared.alert.alert_id:
-                rows = self._run_safe(
-                    f"SELECT customer_id FROM `card_gold.alerts` WHERE alert_id = '{shared.alert.alert_id}' LIMIT 1"
-                )
-                if rows and rows[0].get("customer_id"):
-                    customer_id = _safe_id(str(rows[0]["customer_id"]))
-
-        if customer_id:
-            shared.customer = self._load_customer_context(customer_id, inline, shared.context_sources)
-
-        if customer_id or merchant_id or shared.alert.triggering_ids:
-            shared.transactions = self._load_transaction_context(
-                customer_id, merchant_id, inline, shared.context_sources
-            )
-
-        if alert_id or customer_id:
-            shared.investigation = self._load_investigation_context(
-                customer_id, shared.context_sources
-            )
-
-        shared.existing_risk_signals = self._derive_risk_signals(shared)
-        return shared
-
-    def _load_alert_context(self, alert_id: Optional[str], inline: Dict[str, Any], sources: List[str]) -> AlertContext:
-        alert_row: Dict[str, Any] = {}
-        if alert_id and not inline.get("rule_id"):
-            rows = self._run_safe(
-                f"SELECT alert_id, customer_id, rule_id, CAST(alert_date AS STRING) AS alert_date, "
-                f"observed_value, threshold_value, triggering_ids, status "
-                f"FROM `card_gold.alerts` WHERE alert_id = '{alert_id}' LIMIT 1"
-            )
-            if rows:
-                alert_row = rows[0]
-                sources.append("card_gold.alerts")
-
-        merged = {**alert_row, **inline}
-        rule_id = merged.get("rule_id")
+        alert = dict(inline.get("alert") or {})
+        alert.update({k: v for k, v in inline.items() if k in (
+            "alert_id", "alert_type", "rule_id", "rule_name", "alert_timestamp",
+            "observed_value", "threshold_value", "risk_score", "current_status", "triggering_ids",
+        )})
+        rule_id = alert.get("rule_id")
         rule_intel = self.rule_repo.get_rule(rule_id) if rule_id else None
-        raw_trig = merged.get("triggering_ids") or []
+        raw_trig = alert.get("triggering_ids") or []
         trig_list = (
-            [x.strip() for x in raw_trig.split(",") if x.strip()]
-            if isinstance(raw_trig, str)
-            else [str(x).strip() for x in raw_trig if str(x).strip()]
+            [x.strip() for x in raw_trig.split(",") if x.strip()] if isinstance(raw_trig, str)
+            else [str(x).strip() for x in raw_trig if str(x).strip()] if isinstance(raw_trig, list)
+            else []
         )
-        obs = merged.get("observed_value")
-        thr = merged.get("threshold_value")
-        risk_score = merged.get("risk_score")
-        if risk_score is None and isinstance(obs, (int, float)) and isinstance(thr, (int, float)) and thr > 0:
-            risk_score = round(min(100.0, (float(obs) / float(thr)) * 50.0), 1)
-
-        return AlertContext(
-            alert_id=alert_id or merged.get("alert_id"),
-            alert_type=merged.get("alert_type") or (rule_intel.rule_name if rule_intel else rule_id),
+        shared.alert = AlertContext(
+            alert_id=alert_id or alert.get("alert_id"),
+            alert_type=alert.get("alert_type") or (rule_intel.rule_name if rule_intel else rule_id),
             rule_id=rule_id,
-            rule_name=rule_intel.display_name if rule_intel else merged.get("rule_name"),
-            alert_timestamp=str(merged.get("alert_date") or merged.get("alert_timestamp") or "") or None,
-            observed_value=float(obs) if isinstance(obs, (int, float)) else None,
-            threshold_value=float(thr) if isinstance(thr, (int, float)) else None,
-            risk_score=float(risk_score) if isinstance(risk_score, (int, float)) else None,
-            current_status=merged.get("status") or merged.get("current_status"),
+            rule_name=rule_intel.display_name if rule_intel else alert.get("rule_name"),
+            alert_timestamp=str(alert.get("alert_timestamp") or "") or None,
+            observed_value=float(alert["observed_value"]) if isinstance(alert.get("observed_value"), (int, float)) else None,
+            threshold_value=float(alert["threshold_value"]) if isinstance(alert.get("threshold_value"), (int, float)) else None,
+            risk_score=float(alert["risk_score"]) if isinstance(alert.get("risk_score"), (int, float)) else None,
+            current_status=alert.get("current_status") or alert.get("status"),
             triggering_ids=trig_list,
         )
 
-    def _load_customer_context(self, customer_id: str, inline: Dict[str, Any], sources: List[str]) -> CustomerContext:
-        cust_rows = self._run_safe(
-            f"SELECT customer_id, full_name, home_city, occupation, monthly_income, credit_limit, "
-            f"CAST(customer_since AS STRING) AS customer_since "
-            f"FROM `card_silver.customers` WHERE customer_id = '{customer_id}' LIMIT 1"
-        )
-        prof_rows = self._run_safe(
-            f"SELECT avg_daily_spend, cities_used, categories_used "
-            f"FROM `card_gold.customer_profile` WHERE customer_id = '{customer_id}' LIMIT 1"
-        )
-        kyc_rows = self._run_safe(
-            f"SELECT date_of_birth, phone, email, address, pincode, pan_number "
-            f"FROM `card_silver.customer_contact` WHERE customer_id = '{customer_id}' LIMIT 1"
-        )
-
-        profile: Dict[str, Any] = {}
-        if cust_rows:
-            profile.update(cust_rows[0])
-            sources.append("card_silver.customers")
-        if prof_rows:
-            profile.update(prof_rows[0])
-            sources.append("card_gold.customer_profile")
-        if isinstance(inline.get("customer_profile"), dict):
-            profile.update(inline["customer_profile"])
-
-        kyc_info = PIIMasker.mask_record(kyc_rows[0]) if kyc_rows else {}
-        if kyc_rows:
-            sources.append("card_silver.customer_contact")
-
-        risk_rating = inline.get("historical_risk_rating")
-        if not risk_rating:
-            dispute_rows = self._run_safe(
-                f"SELECT COUNT(*) AS cnt FROM `card_silver.disputes` WHERE customer_id = '{customer_id}' LIMIT 1"
-            )
-            cnt = dispute_rows[0].get("cnt", 0) if dispute_rows else 0
-            risk_rating = "HIGH" if cnt >= 2 else ("MEDIUM" if cnt == 1 else "STANDARD")
-
-        return CustomerContext(
+        customer_profile = inline.get("customer_profile") if isinstance(inline.get("customer_profile"), dict) else {}
+        kyc_info = PIIMasker.mask_record(inline.get("kyc_info")) if isinstance(inline.get("kyc_info"), dict) else {}
+        shared.customer = CustomerContext(
             customer_id=customer_id,
-            customer_profile=PIIMasker.mask_record(profile),
+            customer_profile=PIIMasker.mask_record(customer_profile),
             kyc_info=kyc_info,
-            historical_risk_rating=risk_rating,
+            historical_risk_rating=inline.get("historical_risk_rating"),
         )
 
-    def _load_transaction_context(
-        self,
-        customer_id: Optional[str],
-        merchant_id: Optional[str],
-        inline: Dict[str, Any],
-        sources: List[str],
-    ) -> TransactionContext:
-        txns: List[Dict[str, Any]] = []
-        merchants: List[Dict[str, Any]] = []
-        devices: List[Dict[str, Any]] = []
-
-        if customer_id:
-            txns = self._run_safe(
-                f"SELECT t.txn_id, t.customer_id, t.merchant_id, m.merchant_name, m.category, m.merchant_type, "
-                f"t.amount, t.channel, t.txn_city, CAST(t.txn_timestamp AS STRING) AS txn_timestamp, t.status "
-                f"FROM `card_silver.card_transactions` t "
-                f"LEFT JOIN `card_silver.merchants` m ON t.merchant_id = m.merchant_id "
-                f"WHERE t.customer_id = '{customer_id}' ORDER BY t.txn_timestamp DESC LIMIT 25"
-            )
-            if txns:
-                sources.append("card_silver.card_transactions")
-            events = self._run_safe(
-                f"SELECT event_id, event_type, CAST(event_time AS STRING) AS event_time "
-                f"FROM `card_silver.account_events` WHERE customer_id = '{customer_id}' "
-                f"ORDER BY event_time DESC LIMIT 15"
-            )
-            if events:
-                devices = events
-                sources.append("card_silver.account_events")
-        elif merchant_id:
-            merch_rows = self._run_safe(
-                f"SELECT merchant_id, merchant_name, category, merchant_type, city "
-                f"FROM `card_silver.merchants` WHERE merchant_id = '{merchant_id}' LIMIT 1"
-            )
-            if merch_rows:
-                merchants = merch_rows
-                sources.append("card_silver.merchants")
-
-        if isinstance(inline.get("transactions"), list) and not txns:
-            txns = inline["transactions"]
+        txns = inline.get("transactions") if isinstance(inline.get("transactions"), list) else []
         txns = PIIMasker.mask_rows(txns)
+        merchants = inline.get("merchants") if isinstance(inline.get("merchants"), list) else []
+        devices = inline.get("devices") if isinstance(inline.get("devices"), list) else []
+        geolocation = inline.get("geolocation") if isinstance(inline.get("geolocation"), list) else []
+        if not geolocation:
+            geolocation = sorted({str(t.get("txn_city")) for t in txns if t.get("txn_city")})
 
-        seen_merch: Dict[str, Dict[str, Any]] = {}
-        seen_geos = set()
-        for t in txns:
-            mid = t.get("merchant_id")
-            if mid and mid not in seen_merch:
-                seen_merch[mid] = {
-                    "merchant_id": mid,
-                    "merchant_name": t.get("merchant_name"),
-                    "category": t.get("category"),
-                    "merchant_type": t.get("merchant_type"),
-                }
-            if t.get("txn_city"):
-                seen_geos.add(str(t["txn_city"]))
-
-        return TransactionContext(
+        shared.transactions = TransactionContext(
             related_transactions=txns,
-            merchant_info=list(seen_merch.values()) if seen_merch and not merchants else merchants,
+            merchant_info=merchants,
             devices=devices,
-            geolocation=sorted(seen_geos),
+            geolocation=[str(v) for v in geolocation],
         )
 
-    def _load_investigation_context(
-        self,
-        customer_id: Optional[str],
-        sources: List[str],
-    ) -> InvestigationContext:
-        notes: List[Dict[str, Any]] = []
-        prior_alerts: List[Dict[str, Any]] = []
-        resolved: List[Dict[str, Any]] = []
-        escalations: List[Dict[str, Any]] = []
-
-        if customer_id:
-            notes = PIIMasker.mask_rows(
-                self._run_safe(
-                    f"SELECT note_id, CAST(note_date AS STRING) AS note_date, note_type, note_text "
-                    f"FROM `card_silver.notes` WHERE customer_id = '{customer_id}' ORDER BY note_date DESC LIMIT 15"
-                )
-            )
-            if notes:
-                sources.append("card_silver.notes")
-
-            prior_alerts = self._run_safe(
-                f"SELECT alert_id, rule_id, CAST(alert_date AS STRING) AS alert_date, status "
-                f"FROM `card_gold.alerts` WHERE customer_id = '{customer_id}' ORDER BY alert_date DESC LIMIT 15"
-            )
-            for a in prior_alerts:
-                st = str(a.get("status") or "").upper()
-                if st.startswith("REVIEWED_"):
-                    resolved.append(a)
-                if "ESCALATE" in st:
-                    escalations.append(a)
-
-        return InvestigationContext(
-            previous_analyst_notes=notes,
-            previous_alerts=prior_alerts,
-            resolved_fraud_cases=resolved,
-            escalations=escalations,
+        investigation = inline.get("investigation") if isinstance(inline.get("investigation"), dict) else {}
+        shared.investigation = InvestigationContext(
+            previous_analyst_notes=investigation.get("previous_analyst_notes", []),
+            previous_alerts=investigation.get("previous_alerts", []),
+            resolved_fraud_cases=investigation.get("resolved_fraud_cases", []),
+            escalations=investigation.get("escalations", []),
         )
+        shared.existing_risk_signals = self._derive_risk_signals(shared)
+        return shared
 
     @staticmethod
     def _derive_risk_signals(shared: SharedInvestigationContext) -> List[str]:

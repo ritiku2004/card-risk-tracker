@@ -66,7 +66,6 @@ class FraudPattern(BaseModel):
     common_indicators: List[str] = Field(default_factory=list)
     investigation_checklist: List[str] = Field(default_factory=list)
     evidence_collection_strategy: List[str] = Field(default_factory=list)
-    sql_investigation_patterns: List[str] = Field(default_factory=list)
 
 
 class RuleIntelligence(BaseModel):

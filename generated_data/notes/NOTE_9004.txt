@@ -1,0 +1,3 @@
+Customer ID: C2007
+Note ID: NOTE_9004
+Customer called to explain accidental double NEFT repayment before international trip.

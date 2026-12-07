@@ -4,11 +4,14 @@ Generates Weekly Fraud Reports, Executive Reports, Customer Reports, and SAR Not
 """
 
 from datetime import datetime
+import json
 from typing import Any, Dict, List, Literal, Optional
+
+from google.genai import types as genai_types
 from pydantic import BaseModel, Field
 
 from src.chatbot.context import SharedInvestigationContext
-from src.chatbot.sql_engine import ReadOnlyQueryExecutor
+from src.chatbot.sql_engine import DynamicSQLGenerator, ReadOnlyQueryExecutor
 from src.warehouse.bq_client import IST
 
 
@@ -24,8 +27,13 @@ class CopilotReport(BaseModel):
 
 
 class ReportGenerator:
-    def __init__(self, query_executor: ReadOnlyQueryExecutor):
+    def __init__(
+        self,
+        query_executor: ReadOnlyQueryExecutor,
+        sql_generator: Optional[DynamicSQLGenerator] = None,
+    ):
         self.query_executor = query_executor
+        self.sql_generator = sql_generator
 
     def _safe_query(self, sql: str, label: str, queries_out: List[str]) -> List[Dict[str, Any]]:
         queries_out.append(sql)
@@ -37,51 +45,75 @@ class ReportGenerator:
         except Exception:
             return []
 
+    def _dynamic_query(self, question: str, context: SharedInvestigationContext, label: str, queries_out: List[str]) -> List[Dict[str, Any]]:
+        if not self.sql_generator:
+            return []
+        try:
+            sql, _ = self.sql_generator.generate(question=question, context=context)
+            return self._safe_query(sql, label, queries_out)
+        except Exception:
+            return []
+
     def generate(
         self,
-        report_type: Literal["weekly", "executive", "customer", "sar"],
+        report_type: Literal["weekly", "executive", "customer", "sar"] = "weekly",
         context: Optional[SharedInvestigationContext] = None,
-        customer_id: Optional[str] = None,
+        user_question: Optional[str] = None,
     ) -> CopilotReport:
         now_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
         ctx = context or SharedInvestigationContext()
-        cid = customer_id or ctx.customer.customer_id
         queries_out: List[str] = []
+        request = (user_question or f"Generate a {report_type} fraud report.").strip()
 
-        if report_type == "sar":
-            aid = ctx.alert.alert_id or "N/A"
-            signals = ctx.existing_risk_signals or ["Triggered rule review required"]
-            summary = f"SAR Narrative for Alert {aid} (Customer: {cid or 'N/A'}, Rule: {ctx.alert.rule_id or 'N/A'}). Signals: {'; '.join(signals[:4])}."
-            sections = [
-                {"heading": "Alert Identification", "rows": [{"alert_id": aid, "customer_id": cid or "N/A", "rule_id": ctx.alert.rule_id or "N/A"}]},
-                {"heading": "Suspicious Activity Signals", "rows": [{"signal": s} for s in signals]},
-            ]
-            recs = ["Review supporting transactions and notes prior to regulatory filing."]
-            return self._build("sar", f"SAR Notes — {aid}", now_ist, summary, sections, recs, queries_out)
+        if not self.sql_generator:
+            return self._build(report_type, "Fraud Report", now_ist,
+                "Report data could not be generated because the language model is unavailable.",
+                [], [], queries_out)
 
-        if report_type == "customer":
-            target = cid or "UNKNOWN"
-            alerts = self._safe_query(f"SELECT alert_id, rule_id, CAST(alert_date AS STRING) AS alert_date, status FROM `card_gold.alerts` WHERE customer_id = '{target}' ORDER BY alert_date DESC LIMIT 25", "Customer Alerts", queries_out)
-            disputes = self._safe_query(f"SELECT dispute_id, txn_id, CAST(dispute_date AS STRING) AS dispute_date, reason, status FROM `card_silver.disputes` WHERE customer_id = '{target}' ORDER BY dispute_date DESC LIMIT 25", "Customer Disputes", queries_out)
-            summary = f"Customer Fraud Report for {target}: {len(alerts)} alert(s) and {len(disputes)} dispute(s) found."
-            sections = [{"heading": "Alert History", "rows": alerts}, {"heading": "Dispute History", "rows": disputes}]
-            return self._build("customer", f"Customer Fraud Report — {target}", now_ist, summary, sections, ["Verify recent security events before clearing open alerts."], queries_out)
+        rows = self._dynamic_query(request, ctx, "Report", queries_out)
+        system_instruction = """You are a fraud-risk report analyst.
+Use only the user's report request, active investigation context, and supplied warehouse rows.
+Do not invent metrics, records, totals, or dates.
+Return valid JSON with title, executive_summary, sections, and recommendations.
+Sections must be objects containing heading and rows. Rows must be key/value objects.
+Choose the structure according to the request; do not use a fixed report template."""
 
-        if report_type == "executive":
-            hotspots = self._safe_query("SELECT merchant_id, merchant_name, category, city, cards_used, cards_later_defrauded FROM `card_gold.merchant_fraud_links` ORDER BY cards_later_defrauded DESC LIMIT 10", "Merchant Hotspots", queries_out)
-            trends = self._safe_query("SELECT rule_id, COUNT(*) AS total_alerts FROM `card_gold.alerts` GROUP BY rule_id ORDER BY total_alerts DESC LIMIT 10", "Rule Trends", queries_out)
-            summary = f"Executive Fraud Briefing ({now_ist}): Analyzed {len(trends)} rule categories and {len(hotspots)} merchant hotspots."
-            sections = [{"heading": "Fraud Rule Trends", "rows": trends}, {"heading": "Merchant Risk Hotspots", "rows": hotspots}]
-            return self._build("executive", "Executive Fraud Risk Report", now_ist, summary, sections, ["Prioritize monitoring on merchants with elevated cards_later_defrauded counts."], queries_out)
+        payload = {
+            "title": "Fraud Report",
+            "executive_summary": "No warehouse rows were returned for this report request.",
+            "sections": [],
+            "recommendations": [],
+        }
+        client = getattr(self.sql_generator, "genai_client", None)
+        model_name = getattr(self.sql_generator, "model_name", "gemini-3.5-flash")
+        if client:
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=json.dumps({"user_request": request, "active_context": ctx.to_prompt_summary(), "rows": rows}, default=str),
+                    config=genai_types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                        temperature=0.0,
+                    ),
+                )
+                parsed = json.loads(resp.text or "{}")
+                if isinstance(parsed, dict):
+                    payload = {
+                        "title": str(parsed.get("title") or "Fraud Report"),
+                        "executive_summary": str(parsed.get("executive_summary") or payload["executive_summary"]),
+                        "sections": parsed.get("sections") if isinstance(parsed.get("sections"), list) else [],
+                        "recommendations": parsed.get("recommendations") if isinstance(parsed.get("recommendations"), list) else [],
+                    }
+            except Exception:
+                payload["sections"] = [{"heading": "Report Data", "rows": rows}] if rows else []
 
-        # Weekly default
-        alert_vol = self._safe_query("SELECT rule_id, status, COUNT(*) AS alert_count FROM `card_gold.alerts` GROUP BY rule_id, status ORDER BY alert_count DESC LIMIT 50", "Alert Volumes", queries_out)
-        disputes = self._safe_query("SELECT d.status, COUNT(*) AS dispute_count, COALESCE(SUM(t.amount), 0) AS total_amount FROM `card_silver.disputes` d LEFT JOIN `card_silver.card_transactions` t ON d.txn_id = t.txn_id GROUP BY d.status LIMIT 20", "Dispute Losses", queries_out)
-        runs = self._safe_query("SELECT recommendation, COUNT(*) AS runs_completed FROM `card_gold.agent_runs` GROUP BY recommendation LIMIT 10", "Productivity", queries_out)
-        total_alerts = sum(int(r.get("alert_count", 0)) for r in alert_vol) if alert_vol else 0
-        summary = f"Weekly Fraud Report ({now_ist}): {total_alerts} alert(s) across {len(alert_vol)} rule/status buckets."
-        sections = [{"heading": "Alert Volumes & Rule Effectiveness", "rows": alert_vol}, {"heading": "Disputes & Losses", "rows": disputes}, {"heading": "Investigation Productivity", "rows": runs}]
-        return self._build("weekly", "Weekly Fraud Operations Report", now_ist, summary, sections, ["Prioritize ESCALATE-tagged alerts.", "Tune rules with high false-positive rates."], queries_out)
+        if rows and not payload["sections"]:
+            payload["sections"] = [{"heading": "Report Data", "rows": rows}]
+
+        return self._build(report_type, payload["title"], now_ist,
+            payload["executive_summary"], payload["sections"],
+            payload["recommendations"], queries_out)
 
     @staticmethod
     def _build(

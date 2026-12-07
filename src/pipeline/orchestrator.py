@@ -63,7 +63,7 @@ class PipelineOrchestrator:
     ) -> Dict[str, Any]:
         """Runs Step 4: AI Card Risk Investigation Agent."""
         if log_cb:
-            log_cb(f"[STEP 4/4] Dispatching AI Risk Investigator (Gemini 2.5 Flash)...")
+            log_cb(f"[STEP 4/4] Dispatching AI Risk Investigator (Gemini 3.5 Flash)...")
         result = self.agent.run_investigations(
             iterations=iterations,
             single_alert_id=single_alert_id,

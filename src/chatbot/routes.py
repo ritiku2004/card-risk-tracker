@@ -33,6 +33,7 @@ class ReportRequest(BaseModel):
     customer_id: Optional[str] = None
     alert_id: Optional[str] = None
     ui_context: Optional[UIContextInput] = None
+    user_question: Optional[str] = None
 
 
 class ValidateSqlRequest(BaseModel):
@@ -75,7 +76,7 @@ def copilot_generate_report(request: ReportRequest):
     report = service.report_generator.generate(
         report_type=request.report_type,
         context=shared,
-        customer_id=request.customer_id or shared.customer.customer_id,
+        user_question=request.user_question,
     )
     return JSONResponse(content=report.model_dump())
 
@@ -111,7 +112,7 @@ def copilot_observability_metrics(limit: int = Query(50, ge=1, le=200)):
 
 @router.post("/validate-sql")
 def copilot_validate_sql(request: ValidateSqlRequest):
-    res = SQLSafetyValidator().validate(request.sql, request_limit=request.request_limit or 100)
+    res = SQLSafetyValidator().validate(request.sql, request.request_limit or 100)
     return JSONResponse(content=res.model_dump())
 
 
