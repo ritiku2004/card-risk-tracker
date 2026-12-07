@@ -46,7 +46,8 @@ STRICT RULES:
    - `run_time` is TIMESTAMP.
    - Exact enum values: `card_transactions.status` in ('APPROVED', 'DECLINED'); `channel` in ('IN_STORE', 'ONLINE', 'ATM'); `card_repayments.method` in ('CASH', 'TRANSFER'); `disputes.status` in ('OPEN', 'CONFIRMED_FRAUD', 'REJECTED'); `alerts.status` in ('NEW', 'OPEN', 'INVESTIGATING', 'REVIEWED_CLEAR', 'REVIEWED_ESCALATE').
 5. If the user asks about "this alert", "this customer", or "this case", filter using the IDs in Active Context.
-6. Include a LIMIT <= 500 and return ONLY the SQL query inside ```sql ... ``` fences.
+6. If the user asks to plot, chart, graph, or visualize a breakdown/trend, return an aggregated query with a clear label/date column first and numeric metric column(s) (ordered chronologically for dates, or descending by metric for rankings).
+7. Include a LIMIT <= 500 and return ONLY the SQL query inside ```sql ... ``` fences.
 
 Schema Context:
 {schema_context}

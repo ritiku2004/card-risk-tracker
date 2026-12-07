@@ -12,6 +12,13 @@ from typing import Any, Dict, List, Literal, Optional
 from google.genai import Client as GenAIClient
 from pydantic import BaseModel, Field
 
+from src.chatbot.charts import (
+    ChartSeries,
+    ChartSpec,
+    build_charts_for_investigation,
+    build_charts_for_report,
+    build_charts_for_rows,
+)
 from src.chatbot.context import ContextEngine, SharedInvestigationContext, UIContextInput
 from src.chatbot.guardrails import PIIMasker, PromptInjectionGuard
 from src.chatbot.investigation import (
@@ -117,6 +124,7 @@ class CopilotResponse(BaseModel):
     result_highlights: List[str] = Field(default_factory=list)
     detailed_data: List[Dict[str, Any]] = Field(default_factory=list)
     data_columns: List[str] = Field(default_factory=list)
+    charts: List[ChartSpec] = Field(default_factory=list)
     generated_sql: Optional[str] = None
     clarification_question: Optional[str] = None
     clarification_options: List[CopilotClarificationOption] = Field(default_factory=list)
@@ -374,10 +382,11 @@ class FraudCopilotService:
                 query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms,
                 queries_generated=len(findings.queries_executed), tables_accessed_count=len(tables),
             )
+            charts = build_charts_for_investigation(findings)
             return CopilotResponse(
                 status="SUCCESS", intent="AUTONOMOUS_INVESTIGATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=findings.executive_summary,
-                result_highlights=[], detailed_data=[], data_columns=[], generated_sql=None,
+                result_highlights=[], detailed_data=[], data_columns=[], charts=charts, generated_sql=None,
                 investigation_findings=findings, confidence=findings.confidence_level,
                 step_traces=findings.step_traces, metrics=resp_metrics,
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id,
@@ -420,10 +429,12 @@ class FraudCopilotService:
             self.memory.append_turn(
                 session_id, "assistant", report.executive_summary, intent="REPORT_GENERATION", context_note=rep_ctx_note
             )
+            charts = build_charts_for_report(report, question=question)
             return CopilotResponse(
                 status="SUCCESS", intent="REPORT_GENERATION", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=report.executive_summary,
                 result_highlights=[report.title, f"Sections: {len(report.sections)}", f"Recommendations: {len(report.recommendations)}"],
+                charts=charts,
                 report=report,
                 step_traces=[
                     StepTrace(step_number=1, step_name="Report Planning", summary=plan.reasoning, duration_ms=planning_ms),
@@ -511,10 +522,12 @@ class FraudCopilotService:
                 query_execution_time_ms=query_ms, response_generation_time_ms=syn_ms, total_time_ms=total_ms,
                 queries_generated=1, tables_accessed_count=len(validation.tables_accessed), bytes_processed=metric.bytes_processed,
             )
+            charts = build_charts_for_rows(question, rows)
             return CopilotResponse(
                 status="SUCCESS", intent="DATABASE_QUERY", mode=shared_ctx.mode, page_type=shared_ctx.page_type,
                 user_question=question, business_summary=summary_text, result_highlights=highlights,
                 detailed_data=rows, data_columns=list(rows[0].keys()) if rows else [],
+                charts=charts,
                 generated_sql=validation.sanitized_sql if request.include_sql else None,
                 step_traces=step_traces, metrics=resp_metrics,
                 context_snapshot=shared_ctx, audit_id=audit.audit_id, trace_id=trace.trace_id,

@@ -133,7 +133,7 @@ Classify the request as JSON with these fields:
 
 Rules:
 - Treat generic chat and platform help as DIRECT_ANSWER.
-- Use DATABASE_QUERY for a request that can be answered from warehouse data.
+- Use DATABASE_QUERY for a request that can be answered from warehouse data, including requests to plot, chart, graph, visualize, or show trends/distributions of warehouse metrics.
 - Use AUTONOMOUS_INVESTIGATION when the user asks to assess, investigate, or verify fraud risk for an alert/customer/case.
 - Use REPORT_GENERATION only for an explicit report request.
 - Use OUT_OF_SCOPE for unrelated topics such as coding, weather, sports, current news, or general requests outside credit-card fraud/risk analytics.

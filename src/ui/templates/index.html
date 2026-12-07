@@ -1278,6 +1278,80 @@
     .chat-table th { background: var(--surface-subtle); position: sticky; top: 0; z-index: 2; padding: 7px 10px; font-size: 10.5px; }
     .chat-table td { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
 
+    .chat-charts-wrap { display: grid; gap: 10px; margin: 10px 0; }
+    .chat-chart-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      padding: 12px 14px;
+      box-shadow: var(--shadow-xs);
+    }
+    .chat-chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .chat-chart-title { font-size: 12.5px; font-weight: 700; color: var(--ink); margin: 0; }
+    .chat-chart-subtitle { font-size: 11px; color: var(--muted); margin: 1px 0 0; }
+    .chat-chart-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .chat-chart-tab {
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--muted);
+      border-radius: var(--radius-xs);
+      padding: 2px 7px;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .chat-chart-tab:hover { color: var(--ink); border-color: var(--border-strong); }
+    .chat-chart-tab.is-active {
+      background: var(--primary-subtle);
+      color: var(--primary);
+      border-color: var(--primary-border);
+    }
+    .chat-chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+    .chat-chart-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .chat-chart-swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+    .chat-chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+    .chat-chart-tooltip {
+      font-size: 11px;
+      color: var(--ink-secondary);
+      margin-top: 4px;
+      min-height: 16px;
+    }
+    .chat-donut-wrap {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .chat-donut-list {
+      flex: 1;
+      min-width: 150px;
+      display: grid;
+      gap: 5px;
+      font-size: 11.5px;
+    }
+    .chat-donut-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 4px;
+      border-radius: 4px;
+    }
+    .chat-donut-row:hover { background: var(--surface-subtle); }
+
     .chat-sql-accordion {
       margin-top: 8px;
       border: 1px solid #334155;
@@ -2137,6 +2211,7 @@
       <button type="button" class="chat-chip" data-q="Generate executive fraud report">Executive Report</button>
       <button type="button" class="chat-chip" data-q="Give me all details of customer CUST_0001">Customer CUST_0001 details</button>
       <button type="button" class="chat-chip" data-q="Show the top 10 customers by revenue this month">Top 10 customers by revenue</button>
+      <button type="button" class="chat-chip" data-q="Plot alert count by rule and recommendation">Plot alerts by rule</button>
       <button type="button" class="chat-chip" data-q="Explain Card Testing fraud pattern">Explain Card Testing</button>
     </div>
 
@@ -3422,6 +3497,284 @@
               }
             });
             assistantCard.append(repCard);
+          }
+
+          const CHART_PALETTE = ["#2563eb", "#059669", "#d97706", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#4f46e5"];
+
+          const formatPlotVal = (v, unit) => {
+            const num = Number(v);
+            if (!Number.isFinite(num)) return String(v);
+            const abs = Math.abs(num);
+            let formatted;
+            if (abs >= 1e7) formatted = `${(num / 1e7).toFixed(1)}Cr`;
+            else if (abs >= 1e5) formatted = `${(num / 1e5).toFixed(1)}L`;
+            else if (abs >= 1e3) formatted = `${(num / 1e3).toFixed(1)}k`;
+            else formatted = Number.isInteger(num) ? String(num) : num.toFixed(1);
+            return unit === "INR" ? `₹${formatted}` : formatted;
+          };
+
+          const formatFullVal = (v, unit) => {
+            const num = Number(v);
+            if (!Number.isFinite(num)) return String(v);
+            const str = num.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+            return unit === "INR" ? `₹${str}` : str;
+          };
+
+          const svgEl = (tag, attrs = {}) => {
+            const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+            Object.entries(attrs).forEach(([k, val]) => el.setAttribute(k, String(val)));
+            return el;
+          };
+
+          const renderChartCard = (spec) => {
+            const card = element("div", null, "chat-chart-card");
+            const labels = Array.isArray(spec.labels) ? spec.labels : [];
+            const series = Array.isArray(spec.series) ? spec.series : [];
+            if (!labels.length || !series.length) return card;
+
+            let activeType = spec.chart_type || "bar";
+            const allowedTypes = series.length === 1 && labels.length <= 8
+              ? ["bar", "horizontal_bar", "line", "donut"]
+              : ["bar", "horizontal_bar", "line"];
+            if (!allowedTypes.includes(activeType)) activeType = allowedTypes[0];
+
+            const header = element("div", null, "chat-chart-header");
+            const titleBox = element("div");
+            titleBox.append(element("div", spec.title || "Chart", "chat-chart-title"));
+            if (spec.subtitle) titleBox.append(element("div", spec.subtitle, "chat-chart-subtitle"));
+
+            const tabs = element("div", null, "chat-chart-tabs");
+            const typeLabels = { bar: "Bar", horizontal_bar: "H-Bar", line: "Line", donut: "Donut" };
+            const bodyWrap = element("div");
+            const hoverNote = element("div", "Hover over data points for exact values.", "chat-chart-tooltip");
+
+            const draw = () => {
+              bodyWrap.replaceChildren();
+              Array.from(tabs.children).forEach(btn => btn.classList.toggle("is-active", btn.dataset.type === activeType));
+
+              if (series.length > 1 && activeType !== "donut") {
+                const legend = element("div", null, "chat-chart-legend");
+                series.forEach((s, si) => {
+                  const item = element("span", null, "chat-chart-legend-item");
+                  const sw = element("span", null, "chat-chart-swatch");
+                  sw.style.background = CHART_PALETTE[si % CHART_PALETTE.length];
+                  item.append(sw, document.createTextNode(s.name));
+                  legend.append(item);
+                });
+                bodyWrap.append(legend);
+              }
+
+              const allVals = series.flatMap(s => (s.values || []).map(Number).filter(Number.isFinite));
+              const maxVal = Math.max(...allVals, 1);
+
+              if (activeType === "donut") {
+                const vals = (series[0].values || []).map(v => Math.max(0, Number(v) || 0));
+                const total = vals.reduce((a, b) => a + b, 0) || 1;
+                const wrap = element("div", null, "chat-donut-wrap");
+                const svg = svgEl("svg", { viewBox: "0 0 150 150", width: 140, height: 140 });
+                const cx = 75, cy = 75, r = 52, circ = 2 * Math.PI * r;
+                let offset = 0;
+
+                vals.forEach((v, idx) => {
+                  const frac = v / total;
+                  const segLen = frac * circ;
+                  const circle = svgEl("circle", {
+                    cx, cy, r,
+                    fill: "none",
+                    stroke: CHART_PALETTE[idx % CHART_PALETTE.length],
+                    "stroke-width": 22,
+                    "stroke-dasharray": `${segLen} ${circ - segLen}`,
+                    "stroke-dashoffset": -offset,
+                    transform: `rotate(-90 ${cx} ${cy})`
+                  });
+                  const pct = ((v / total) * 100).toFixed(1);
+                  const tip = `${labels[idx]}: ${formatFullVal(v, spec.unit)} (${pct}%)`;
+                  circle.append(svgEl("title"));
+                  circle.lastChild.textContent = tip;
+                  circle.addEventListener("mouseenter", () => { hoverNote.textContent = tip; });
+                  svg.append(circle);
+                  offset += segLen;
+                });
+
+                const centerVal = svgEl("text", { x: cx, y: cy - 2, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: "#0f172a" });
+                centerVal.textContent = formatPlotVal(total, spec.unit);
+                const centerSub = svgEl("text", { x: cx, y: cy + 13, "text-anchor": "middle", "font-size": 9.5, fill: "#64748b" });
+                centerSub.textContent = "Total";
+                svg.append(centerVal, centerSub);
+
+                const list = element("div", null, "chat-donut-list");
+                vals.forEach((v, idx) => {
+                  const row = element("div", null, "chat-donut-row");
+                  const left = element("span", null, "chat-chart-legend-item");
+                  const sw = element("span", null, "chat-chart-swatch");
+                  sw.style.background = CHART_PALETTE[idx % CHART_PALETTE.length];
+                  left.append(sw, document.createTextNode(labels[idx]));
+                  const pct = ((v / total) * 100).toFixed(0);
+                  const right = element("strong", `${formatPlotVal(v, spec.unit)} (${pct}%)`);
+                  row.append(left, right);
+                  row.addEventListener("mouseenter", () => {
+                    hoverNote.textContent = `${labels[idx]}: ${formatFullVal(v, spec.unit)} (${((v / total) * 100).toFixed(1)}%)`;
+                  });
+                  list.append(row);
+                });
+                wrap.append(svg, list);
+                bodyWrap.append(wrap);
+                return;
+              }
+
+              if (activeType === "horizontal_bar") {
+                const rowH = 26;
+                const padL = 128, padR = 54, padT = 8, padB = 14;
+                const W = 440;
+                const H = padT + labels.length * rowH + padB;
+                const plotW = W - padL - padR;
+                const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chat-chart-svg" });
+                const barH = Math.max(8, Math.floor((rowH - 8) / series.length));
+
+                labels.forEach((lbl, i) => {
+                  const yBase = padT + i * rowH;
+                  const shortLbl = lbl.length > 18 ? `${lbl.slice(0, 17)}…` : lbl;
+                  const txt = svgEl("text", { x: padL - 6, y: yBase + rowH / 2 + 2, "text-anchor": "end", "font-size": 10.5, fill: "#334155" });
+                  txt.textContent = shortLbl;
+                  txt.append(svgEl("title"));
+                  txt.lastChild.textContent = lbl;
+                  svg.append(txt);
+
+                  series.forEach((s, si) => {
+                    const val = Number((s.values || [])[i]) || 0;
+                    const w = Math.max(2, (Math.max(0, val) / maxVal) * plotW);
+                    const y = yBase + 4 + si * barH;
+                    const rect = svgEl("rect", {
+                      x: padL, y, width: w, height: barH - 2, rx: 3,
+                      fill: CHART_PALETTE[si % CHART_PALETTE.length]
+                    });
+                    const tip = `${lbl} · ${s.name}: ${formatFullVal(val, spec.unit)}`;
+                    rect.append(svgEl("title"));
+                    rect.lastChild.textContent = tip;
+                    rect.addEventListener("mouseenter", () => { hoverNote.textContent = tip; });
+                    svg.append(rect);
+
+                    if (si === 0) {
+                      const vTxt = svgEl("text", { x: padL + w + 5, y: y + barH - 3, "font-size": 10, "font-weight": 600, fill: "#475569" });
+                      vTxt.textContent = formatPlotVal(val, spec.unit);
+                      svg.append(vTxt);
+                    }
+                  });
+                });
+                bodyWrap.append(svg);
+                return;
+              }
+
+              // Vertical Bar or Line chart
+              const W = 440, H = 205;
+              const padL = 54, padR = 14, padT = 14, padB = 42;
+              const plotW = W - padL - padR, plotH = H - padT - padB;
+              const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chat-chart-svg" });
+
+              for (let g = 0; g <= 4; g++) {
+                const frac = g / 4;
+                const y = padT + plotH - frac * plotH;
+                svg.append(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#e2e8f0", "stroke-width": 1 }));
+                const gTxt = svgEl("text", { x: padL - 6, y: y + 3, "text-anchor": "end", "font-size": 9.5, fill: "#64748b" });
+                gTxt.textContent = formatPlotVal(maxVal * frac, spec.unit);
+                svg.append(gTxt);
+              }
+
+              const stepX = plotW / Math.max(1, labels.length);
+              if (activeType === "line") {
+                series.forEach((s, si) => {
+                  const color = CHART_PALETTE[si % CHART_PALETTE.length];
+                  const pts = labels.map((lbl, i) => {
+                    const val = Number((s.values || [])[i]) || 0;
+                    const x = padL + stepX * (i + 0.5);
+                    const y = padT + plotH - (Math.max(0, val) / maxVal) * plotH;
+                    return { x, y, val, lbl };
+                  });
+                  if (pts.length > 1) {
+                    const poly = svgEl("polyline", {
+                      fill: "none",
+                      stroke: color,
+                      "stroke-width": 2.2,
+                      "stroke-linejoin": "round",
+                      "stroke-linecap": "round",
+                      points: pts.map(p => `${p.x},${p.y}`).join(" ")
+                    });
+                    svg.append(poly);
+                  }
+                  pts.forEach(p => {
+                    const dot = svgEl("circle", { cx: p.x, cy: p.y, r: 4, fill: "#ffffff", stroke: color, "stroke-width": 2 });
+                    const tip = `${p.lbl} · ${s.name}: ${formatFullVal(p.val, spec.unit)}`;
+                    dot.append(svgEl("title"));
+                    dot.lastChild.textContent = tip;
+                    dot.addEventListener("mouseenter", () => { hoverNote.textContent = tip; });
+                    svg.append(dot);
+                  });
+                });
+              } else {
+                const groupW = Math.min(36, stepX * 0.74);
+                const barW = Math.max(5, groupW / series.length);
+                labels.forEach((lbl, i) => {
+                  const center = padL + stepX * (i + 0.5);
+                  const startX = center - (barW * series.length) / 2;
+                  series.forEach((s, si) => {
+                    const val = Number((s.values || [])[i]) || 0;
+                    const h = Math.max(2, (Math.max(0, val) / maxVal) * plotH);
+                    const rect = svgEl("rect", {
+                      x: startX + si * barW,
+                      y: padT + plotH - h,
+                      width: Math.max(3, barW - 2),
+                      height: h,
+                      rx: 3,
+                      fill: CHART_PALETTE[si % CHART_PALETTE.length]
+                    });
+                    const tip = `${lbl} · ${s.name}: ${formatFullVal(val, spec.unit)}`;
+                    rect.append(svgEl("title"));
+                    rect.lastChild.textContent = tip;
+                    rect.addEventListener("mouseenter", () => { hoverNote.textContent = tip; });
+                    svg.append(rect);
+                  });
+                });
+              }
+
+              const labelStep = labels.length > 10 ? Math.ceil(labels.length / 8) : 1;
+              labels.forEach((lbl, i) => {
+                if (i % labelStep !== 0 && i !== labels.length - 1) return;
+                const x = padL + stepX * (i + 0.5);
+                const shortLbl = lbl.length > 11 ? `${lbl.slice(0, 10)}…` : lbl;
+                const xTxt = svgEl("text", {
+                  x, y: padT + plotH + 14,
+                  "text-anchor": labels.length > 6 ? "end" : "middle",
+                  transform: labels.length > 6 ? `rotate(-25 ${x} ${padT + plotH + 14})` : "",
+                  "font-size": 9.5,
+                  fill: "#475569"
+                });
+                xTxt.textContent = shortLbl;
+                svg.append(xTxt);
+              });
+              bodyWrap.append(svg);
+            };
+
+            allowedTypes.forEach(t => {
+              const btn = element("button", typeLabels[t], "chat-chart-tab");
+              btn.type = "button";
+              btn.dataset.type = t;
+              btn.addEventListener("click", () => {
+                activeType = t;
+                draw();
+              });
+              tabs.append(btn);
+            });
+
+            header.append(titleBox, tabs);
+            card.append(header, bodyWrap, hoverNote);
+            draw();
+            return card;
+          };
+
+          if (Array.isArray(data.charts) && data.charts.length > 0) {
+            const chartsWrap = element("div", null, "chat-charts-wrap");
+            data.charts.forEach(c => chartsWrap.append(renderChartCard(c)));
+            assistantCard.append(chartsWrap);
           }
 
           if (Array.isArray(data.detailed_data) && data.detailed_data.length > 0) {
